@@ -1,4 +1,4 @@
-// OPS Hub v2 — Chronological Unified Plan + Dedicated OPS Hub System Data Fields + Auto Supplier Manifest
+// OPS Hub v2 — Compact Sticky Header + Thick Expanded Borders + Quick Covered Action + Auto Supplier Manifest
 const CHECKLIST_FIELD_API = "OPS_Service_Checklist_Data";
 const OP_NOTES_FIELD_API = "OPS_Operations_Notes_Data";
 const MANAGEMENT_PROFILES = ["administrator", "management"];
@@ -62,6 +62,13 @@ const BOOKS_ACCOUNTS = [
 
 function $(id) {
   return document.getElementById(id);
+}
+
+function setSdkStatusDot(state, tooltip) {
+  const statusEl = $("sdkStatus");
+  if (!statusEl) return;
+  statusEl.className = `status-dot ${state === "ok" ? "dot-ok" : (state === "danger" ? "dot-danger" : "dot-warn")}`;
+  statusEl.title = tooltip;
 }
 
 function showToast(msg, ms = 3000) {
@@ -814,26 +821,19 @@ async function runBootSequence(triggerSource) {
   if (STATE.booted) return;
   STATE.booted = true;
 
-  const statusEl = $("sdkStatus");
   const accordion = $("bookingsAccordion");
 
   try {
     const userRes = await ZOHO.CRM.CONFIG.getCurrentUser();
     STATE.currentUser = userRes?.users?.[0] || null;
 
-    if (statusEl) {
-      statusEl.textContent = "Zoho Connected";
-      statusEl.className = "badge badge-ok";
-    }
+    setSdkStatusDot("ok", `Zoho Connected (${STATE.currentUser?.full_name || "Active"})`);
 
     await initApp();
   } catch (err) {
     STATE.booted = false;
     console.error(`Zoho SDK connection error (${triggerSource}):`, err);
-    if (statusEl) {
-      statusEl.textContent = "Connection Failed";
-      statusEl.className = "badge badge-danger";
-    }
+    setSdkStatusDot("danger", "Zoho Connection Failed");
     if (accordion) {
       accordion.innerHTML = `
         <div class="empty-state">
@@ -847,13 +847,8 @@ async function runBootSequence(triggerSource) {
 }
 
 function bootZohoSDK() {
-  const statusEl = $("sdkStatus");
-
   if (typeof ZOHO === "undefined" || !ZOHO.embeddedApp) {
-    if (statusEl) {
-      statusEl.textContent = "SDK Missing";
-      statusEl.className = "badge badge-danger";
-    }
+    setSdkStatusDot("danger", "Zoho SDK Missing");
     return;
   }
 
@@ -962,19 +957,6 @@ function bindEvents() {
           await searchHistoricalBookings(term);
         }
       }, 450);
-    });
-  }
-  if ($("btnRefresh")) {
-    $("btnRefresh").addEventListener("click", () => {
-      STATE.operationsByDeal = {};
-      STATE.opFullRecord = {};
-      STATE.passengersByDeal = {};
-      STATE.notesByDeal = {};
-      STATE.checklistByDeal = {};
-      STATE.opMetaByDeal = {};
-      STATE.attachmentsByDeal = {};
-      STATE.dealFullRecord = {};
-      loadBookings();
     });
   }
 
@@ -1987,6 +1969,30 @@ window.createOperationsFromSelectedPlan = function (e, dealId) {
   );
 };
 
+window.markChecklistItemCovered = async function (e, dealId, itemId) {
+  if (e) e.stopPropagation();
+  const entry = STATE.checklistByDeal[dealId];
+  if (!entry || !Array.isArray(entry.items)) return;
+
+  const item = entry.items.find((it) => it.id === itemId);
+  if (!item) return;
+
+  if (STATE.selectedPlanItemsByDeal[dealId]) {
+    STATE.selectedPlanItemsByDeal[dealId].delete(itemId);
+  }
+
+  item.done = true;
+  renderBookingsAccordion();
+
+  try {
+    await persistChecklistToCrm(dealId, entry.items);
+    showToast(`Marked "${item.service}" as covered.`);
+  } catch (err) {
+    console.error("Error marking checklist item covered:", err);
+    showToast("Could not sync plan update.");
+  }
+};
+
 window.removeChecklistItem = async function (e, dealId, itemId) {
   if (e) e.stopPropagation();
   const entry = STATE.checklistByDeal[dealId];
@@ -2499,6 +2505,7 @@ function renderExpandedBookingBody(b) {
             <td><span class="subtitle">—</span></td>
             <td style="white-space:nowrap;">
               <button type="button" class="btn btn-primary btn-sm" onclick="convertChecklistItemToOp(event, '${b.id}', '${it.id}')">+ Book Op</button>
+              <button type="button" class="btn btn-secondary btn-sm" title="Mark as already covered by an existing Operation" onclick="markChecklistItemCovered(event, '${b.id}', '${it.id}')" style="margin-left:4px;">✓ Covered</button>
               <button type="button" class="btn-icon" title="Remove planned item" onclick="removeChecklistItem(event, '${b.id}', '${it.id}')" style="margin-left:4px;">✕</button>
             </td>
           </tr>
@@ -2830,7 +2837,7 @@ function addBulkRow(prefill = null) {
           const exact = STATE.products.find((p) => (p.Product_Name || "").toLowerCase() === val.toLowerCase());
           if (exact) {
             pHidden.value = exact.id;
-            if (parseFloat(exact.Unit_Price) > 0) costInput.value = parseFloat(match.Unit_Price).toFixed(2);
+            if (parseFloat(exact.Unit_Price) > 0) costInput.value = parseFloat(exact.Unit_Price).toFixed(2);
           }
         }
       }, 300);
