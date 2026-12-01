@@ -119,9 +119,36 @@
       transition: 0.15s;
     }
 
-    .btn-reset-navy:hover {
+    .btn-reset-navy:hover:not(:disabled) {
       background: rgba(255, 255, 255, 0.24);
       border-color: rgba(255, 255, 255, 0.45);
+    }
+
+    .btn-reset-navy:disabled {
+      opacity: 0.65;
+      cursor: wait;
+    }
+
+    .btn-progress-navy {
+      background: var(--primary);
+      border: 1px solid #60a5fa;
+      color: #ffffff;
+      padding: 5px 11px;
+      font-size: 11.5px;
+      font-weight: 600;
+      border-radius: 6px;
+      cursor: pointer;
+      height: 30px;
+      transition: 0.15s;
+    }
+
+    .btn-progress-navy:hover:not(:disabled) {
+      background: var(--primary-hover);
+    }
+
+    .btn-progress-navy:disabled {
+      opacity: 0.65;
+      cursor: wait;
     }
 
     .subtitle {
@@ -908,13 +935,13 @@
 
       <select id="filterPlatform" title="Brand / Platform">
         <option value="ALL">All Brands</option>
-        <option value="Bamba Travel">Bamba Travel</option>
+        <option value="Bamba Travel" selected>Bamba Travel</option>
         <option value="BeDMC">BeDMC</option>
         <option value="Baboo Travel">Baboo Travel</option>
       </select>
 
       <select id="filterOwner" title="Coordinator (Owner)">
-        <option value="ALL">All Coordinators</option>
+        <option value="ALL" selected>All Coordinators</option>
       </select>
 
       <select id="filterStartDate" title="Quick Window">
@@ -930,7 +957,8 @@
 
       <input type="text" id="searchInput" class="search-compact" placeholder="🔍 Search #ID, pax, trip..." title="Search Booking / Passenger in OPS Hub" />
 
-      <button type="button" id="btnResetFilters" class="btn-reset-navy" title="Reset to default 30-day active window">Reset</button>
+      <button type="button" id="btnLoadProgress" class="btn-progress-navy" title="Calculate % progress for all visible bookings">Load Progress</button>
+      <button type="button" id="btnResetFilters" class="btn-reset-navy" title="Reset to Bamba Travel · All Coordinators · Next 30 days">Reset</button>
 
       <span id="sdkStatus" class="status-dot dot-warn" title="Connecting to Zoho..."></span>
     </div>
