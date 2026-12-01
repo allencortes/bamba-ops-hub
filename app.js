@@ -1,4 +1,4 @@
-// OPS Hub v2 — Dark Navy Topbar + Bulk Bills Progress Badges + Load Progress Button + Bamba Travel / All Coordinators / 30-Day Default + Session Users Cache
+// OPS Hub v2 — Dark Navy Topbar + RelatedList Bulk Progress + Load Progress Button + Bamba Travel / All Coordinators / 30-Day Default
 const CHECKLIST_FIELD_API = "OPS_Service_Checklist_Data";
 const OP_NOTES_FIELD_API = "OPS_Operations_Notes_Data";
 const MANAGEMENT_PROFILES = ["administrator", "management"];
@@ -32,6 +32,7 @@ const STATE = {
   selectedPlanItemsByDeal: {},
   editingOpRecord: null,
   operationsByDeal: {},
+  opsHydratedByDeal: {},
   opFullRecord: {},
   passengersByDeal: {},
   notesByDeal: {},
@@ -246,6 +247,8 @@ function resetAllFilters() {
     // ignore
   }
   STATE.initialProgressLoaded = false;
+  STATE.operationsByDeal = {};
+  STATE.opsHydratedByDeal = {};
   const defWin = getDefaultDateWindow();
   if ($("filterStage")) $("filterStage").value = "Booking Won";
   if ($("filterPlatform")) $("filterPlatform").value = "Bamba Travel";
@@ -334,6 +337,7 @@ window.syncSingleTrip = async function (e, dealId) {
 
   showToast("Syncing trip with Zoho CRM...");
   delete STATE.operationsByDeal[dealId];
+  delete STATE.opsHydratedByDeal[dealId];
   delete STATE.passengersByDeal[dealId];
   delete STATE.notesByDeal[dealId];
   delete STATE.attachmentsByDeal[dealId];
@@ -1097,7 +1101,24 @@ function buildDealsCriteria(stage, sinceDate, toDate) {
   return `(${parts.join("and")})`;
 }
 
-// --- BULK BILLS FETCH BY EXACT BOOKING_NAME CHUNKS FOR GLOBAL PROGRESS BADGES ---
+// --- FETCH RELATED OPERATIONS SUMMARY FOR A SINGLE DEAL (WITHOUT SUBFORM HYDRATION) ---
+async function fetchRelatedOperationsSummary(dealId) {
+  try {
+    const relRes = await ZOHO.CRM.API.getRelatedRecords({
+      Entity: "Deals",
+      RecordID: dealId,
+      RelatedList: "Operations"
+    });
+    if (relRes && Array.isArray(relRes.data)) {
+      return relRes.data;
+    }
+    return [];
+  } catch (e) {
+    return null;
+  }
+}
+
+// --- BULK RELATED OPERATIONS FETCH FOR ALL VISIBLE BOOKINGS ---
 async function fetchBulkOperationsForProgress(generationId, isManualTrigger = false) {
   const targetBookings = STATE.filteredBookings.length ? STATE.filteredBookings : STATE.bookings;
   if (!targetBookings.length) {
@@ -1113,67 +1134,34 @@ async function fetchBulkOperationsForProgress(generationId, isManualTrigger = fa
   if (isManualTrigger) showToast(`Loading progress for ${targetBookings.length} booking(s)...`);
 
   const dealIds = targetBookings.map((b) => b.id);
-  const groupedByDeal = {};
-  dealIds.forEach((id) => {
-    groupedByDeal[id] = [];
-  });
-
-  const chunkSize = 20;
-  const chunks = [];
-  for (let i = 0; i < dealIds.length; i += chunkSize) {
-    chunks.push(dealIds.slice(i, i + chunkSize));
-  }
+  const batchSize = 8;
 
   try {
-    for (const chunk of chunks) {
+    for (let i = 0; i < dealIds.length; i += batchSize) {
       if (generationId !== STATE.loadGeneration) return;
 
-      const orQuery = chunk.length === 1
-        ? `(Booking_Name:equals:${chunk[0]})`
-        : `(${chunk.map((id) => `(Booking_Name:equals:${id})`).join("or")})`;
-
-      let page = 1;
-      let moreRecords = true;
-
-      while (moreRecords && page <= 5) {
-        if (generationId !== STATE.loadGeneration) return;
-
-        const res = await ZOHO.CRM.API.searchRecord({
-          Entity: "Bills",
-          Type: "criteria",
-          Query: orQuery,
-          page,
-          per_page: 200
-        }).catch(() => ({ data: [] }));
-
-        const batch = Array.isArray(res?.data) ? res.data : [];
-        batch.forEach((op) => {
-          const parentDealId = op?.Booking_Name?.id;
-          if (parentDealId && groupedByDeal[parentDealId]) {
-            groupedByDeal[parentDealId].push(op);
+      const slice = dealIds.slice(i, i + batchSize);
+      await Promise.all(
+        slice.map(async (dealId) => {
+          if (STATE.expandedBookingId === dealId && STATE.opsHydratedByDeal[dealId]) {
+            return;
           }
-        });
+          const opsList = await fetchRelatedOperationsSummary(dealId);
+          if (opsList !== null) {
+            STATE.operationsByDeal[dealId] = opsList;
+            autoMatchChecklistWithOperations(dealId);
+          }
+        })
+      );
 
-        moreRecords = Boolean(res?.info?.more_records) && batch.length > 0;
-        page++;
-      }
+      if (generationId !== STATE.loadGeneration) return;
+      renderBookingsAccordion();
     }
 
-    if (generationId !== STATE.loadGeneration) return;
-
-    Object.keys(groupedByDeal).forEach((dealId) => {
-      if (STATE.expandedBookingId === dealId && Array.isArray(STATE.operationsByDeal[dealId])) {
-        return;
-      }
-      STATE.operationsByDeal[dealId] = groupedByDeal[dealId];
-      autoMatchChecklistWithOperations(dealId);
-    });
-
-    renderBookingsAccordion();
     if (STATE.activeTab === "finance") renderFinanceOverview();
     if (isManualTrigger) showToast("Progress updated for all visible bookings!");
   } catch (err) {
-    console.warn("Bulk Bills progress fetch error:", err);
+    console.warn("Bulk Operations progress fetch error:", err);
     if (isManualTrigger) showToast("Could not load some operation percentages.");
   } finally {
     if (btn) {
@@ -1497,12 +1485,12 @@ window.toggleBookingAccordion = async function (dealId) {
   renderBookingsAccordion();
 
   const existingOps = STATE.operationsByDeal[dealId];
-  const needsSubformHydration = Array.isArray(existingOps) && existingOps.some((op) => op?.id && !STATE.opFullRecord[op.id]);
+  const needsFullHydration = !STATE.opsHydratedByDeal[dealId];
 
   await Promise.all([
-    !existingOps
+    (!Array.isArray(existingOps) || needsFullHydration)
       ? fetchOperationsForDeal(dealId)
-      : (needsSubformHydration ? hydrateOperationsSubforms(existingOps) : Promise.resolve()),
+      : Promise.resolve(),
     !STATE.passengersByDeal[dealId] ? fetchPassengersForDeal(dealId) : Promise.resolve(),
     !STATE.notesByDeal[dealId] ? fetchNotesForDeal(dealId) : Promise.resolve(),
     !STATE.attachmentsByDeal[dealId] ? fetchAttachmentsForDeal(dealId) : Promise.resolve(),
@@ -1543,21 +1531,18 @@ async function fetchOperationsForDeal(dealId) {
       RecordID: dealId,
       RelatedList: "Operations"
     });
-    if (relRes && relRes.data) {
+    if (relRes && Array.isArray(relRes.data)) {
       STATE.operationsByDeal[dealId] = relRes.data;
+      STATE.opsHydratedByDeal[dealId] = true;
       await hydrateOperationsSubforms(relRes.data);
       return;
     }
-    throw new Error("Fallback search");
+    STATE.operationsByDeal[dealId] = [];
+    STATE.opsHydratedByDeal[dealId] = true;
   } catch (e) {
-    const searchRes = await ZOHO.CRM.API.searchRecord({
-      Entity: "Bills",
-      Type: "criteria",
-      Query: `(Booking_Name:equals:${dealId})`
-    }).catch(() => ({ data: [] }));
-    const list = (searchRes && searchRes.data) ? searchRes.data : [];
-    STATE.operationsByDeal[dealId] = list;
-    await hydrateOperationsSubforms(list);
+    console.warn("Could not fetch related Operations for deal:", dealId, e);
+    STATE.operationsByDeal[dealId] = [];
+    STATE.opsHydratedByDeal[dealId] = true;
   }
 }
 
