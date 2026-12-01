@@ -1,4 +1,4 @@
-// OPS Hub v2 — Compact Sticky Header + Thick Expanded Borders + Quick Covered Action + Auto Supplier Manifest
+// OPS Hub v2 — Distinct Topbar + Inline Checklist Date Editing + Thick Expanded Borders + Auto Supplier Manifest
 const CHECKLIST_FIELD_API = "OPS_Service_Checklist_Data";
 const OP_NOTES_FIELD_API = "OPS_Operations_Notes_Data";
 const MANAGEMENT_PROFILES = ["administrator", "management"];
@@ -1969,6 +1969,26 @@ window.createOperationsFromSelectedPlan = function (e, dealId) {
   );
 };
 
+window.updateChecklistItemDate = async function (e, dealId, itemId, newDateIso) {
+  if (e) e.stopPropagation();
+  const entry = STATE.checklistByDeal[dealId];
+  if (!entry || !Array.isArray(entry.items)) return;
+
+  const item = entry.items.find((it) => it.id === itemId);
+  if (!item) return;
+
+  item.date = newDateIso ? toIsoDateInput(newDateIso) : "";
+  renderBookingsAccordion();
+
+  try {
+    await persistChecklistToCrm(dealId, entry.items);
+    showToast(`Updated date for "${item.service}"`);
+  } catch (err) {
+    console.error("Error updating checklist item date:", err);
+    showToast("Could not save updated date.");
+  }
+};
+
 window.markChecklistItemCovered = async function (e, dealId, itemId) {
   if (e) e.stopPropagation();
   const entry = STATE.checklistByDeal[dealId];
@@ -2491,7 +2511,14 @@ function renderExpandedBookingBody(b) {
               <div style="display:flex; align-items:flex-start; gap:8px;">
                 <input type="checkbox" class="plan-chk" ${isChecked ? "checked" : ""} onchange="toggleSelectPlanItem(event, '${b.id}', '${it.id}', this.checked)" title="Select to group into an Operation" />
                 <div>
-                  <strong>${escapeHtml(fmtDateDisplay(it.date, "No date"))}</strong><br/>
+                  <input
+                    type="date"
+                    class="plan-date-input"
+                    value="${escapeHtml(toIsoDateInput(it.date))}"
+                    title="Change planned service date"
+                    onclick="event.stopPropagation()"
+                    onchange="updateChecklistItemDate(event, '${b.id}', '${it.id}', this.value)"
+                  /><br/>
                   <span class="mono subtitle">Planned</span>
                 </div>
               </div>
