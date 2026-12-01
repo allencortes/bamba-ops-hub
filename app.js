@@ -1,4 +1,4 @@
-// OPS Hub v2 — Dark Navy Topbar + Bulk Bills Progress Badges + 30-Day Default Window + Auto-Coordinator Filter + Session Users Cache
+// OPS Hub v2 — Dark Navy Topbar + Bulk Bills Progress Badges + Load Progress Button + Bamba Travel / All Coordinators / 30-Day Default + Session Users Cache
 const CHECKLIST_FIELD_API = "OPS_Service_Checklist_Data";
 const OP_NOTES_FIELD_API = "OPS_Operations_Notes_Data";
 const MANAGEMENT_PROFILES = ["administrator", "management"];
@@ -49,7 +49,7 @@ const STATE = {
   activeTab: "operations",
   booted: false,
   loadGeneration: 0,
-  initialOwnerAutoApplied: false
+  initialProgressLoaded: false
 };
 
 const BOOKS_ACCOUNTS = [
@@ -189,14 +189,16 @@ function getUserFilterStorageKey() {
   return `ops_hub_filters_${uid}`;
 }
 
-function saveUserFilterPrefs() {
+function saveUserFilterPrefs(customDatesChanged = false) {
   try {
+    const existing = loadUserFilterPrefs() || {};
     const prefs = {
-      platform: $("filterPlatform")?.value || "ALL",
+      platform: $("filterPlatform")?.value || "Bamba Travel",
       owner: $("filterOwner")?.value || "ALL",
       startDateWin: $("filterStartDate")?.value || "ALL",
-      sinceDate: $("filterSinceDate")?.value || "",
-      toDate: $("filterToDate")?.value || ""
+      hasCustomDates: customDatesChanged ? true : Boolean(existing.hasCustomDates),
+      sinceDate: (customDatesChanged || existing.hasCustomDates) ? ($("filterSinceDate")?.value || "") : "",
+      toDate: (customDatesChanged || existing.hasCustomDates) ? ($("filterToDate")?.value || "") : ""
     };
     localStorage.setItem(getUserFilterStorageKey(), JSON.stringify(prefs));
   } catch (e) {
@@ -226,11 +228,13 @@ function applySavedFilterPrefs(prefs) {
       $("filterStartDate").value = prefs.startDateWin;
     }
   }
-  if ($("filterSinceDate") && typeof prefs.sinceDate === "string" && prefs.sinceDate) {
-    $("filterSinceDate").value = prefs.sinceDate;
-  }
-  if ($("filterToDate") && typeof prefs.toDate === "string" && prefs.toDate) {
-    $("filterToDate").value = prefs.toDate;
+  if (prefs.hasCustomDates) {
+    if ($("filterSinceDate") && prefs.sinceDate) {
+      $("filterSinceDate").value = prefs.sinceDate;
+    }
+    if ($("filterToDate") && prefs.toDate) {
+      $("filterToDate").value = prefs.toDate;
+    }
   }
 }
 
@@ -241,17 +245,17 @@ function resetAllFilters() {
   } catch (e) {
     // ignore
   }
-  STATE.initialOwnerAutoApplied = false;
+  STATE.initialProgressLoaded = false;
   const defWin = getDefaultDateWindow();
   if ($("filterStage")) $("filterStage").value = "Booking Won";
-  if ($("filterPlatform")) $("filterPlatform").value = "ALL";
+  if ($("filterPlatform")) $("filterPlatform").value = "Bamba Travel";
   if ($("filterOwner")) $("filterOwner").value = "ALL";
   if ($("filterStartDate")) $("filterStartDate").value = "ALL";
   if ($("filterSinceDate")) $("filterSinceDate").value = defWin.fromIso;
   if ($("filterToDate")) $("filterToDate").value = defWin.toIso;
   if ($("searchInput")) $("searchInput").value = "";
-  loadBookings(null);
-  showToast("Reset to default 30-day active window.");
+  loadBookings("ALL");
+  showToast("Reset to Bamba Travel · All Coordinators · Next 30 days.");
 }
 
 function canManageOwner() {
@@ -895,6 +899,12 @@ function restoreCachedUsers() {
 
 async function initApp() {
   const defWin = getDefaultDateWindow();
+  if ($("filterPlatform")) {
+    $("filterPlatform").value = "Bamba Travel";
+  }
+  if ($("filterOwner")) {
+    $("filterOwner").value = "ALL";
+  }
   if ($("filterSinceDate") && !$("filterSinceDate").value) {
     $("filterSinceDate").value = defWin.fromIso;
   }
@@ -926,7 +936,7 @@ async function initApp() {
       .catch((e) => console.warn("Could not fetch CRM users", e));
   }
 
-  await loadBookings(savedPrefs ? (savedPrefs.owner || "ALL") : null);
+  await loadBookings(savedPrefs?.owner || "ALL");
 }
 
 function populatePayModalAccounts() {
@@ -944,32 +954,37 @@ function bindEvents() {
   if ($("filterStage")) $("filterStage").addEventListener("change", () => loadBookings());
   if ($("filterSinceDate")) {
     $("filterSinceDate").addEventListener("change", () => {
-      saveUserFilterPrefs();
+      saveUserFilterPrefs(true);
       loadBookings();
     });
   }
   if ($("filterToDate")) {
     $("filterToDate").addEventListener("change", () => {
-      saveUserFilterPrefs();
+      saveUserFilterPrefs(true);
       loadBookings();
     });
   }
   if ($("filterPlatform")) {
     $("filterPlatform").addEventListener("change", () => {
-      saveUserFilterPrefs();
+      saveUserFilterPrefs(false);
       applyFilters();
     });
   }
   if ($("filterOwner")) {
     $("filterOwner").addEventListener("change", () => {
-      saveUserFilterPrefs();
+      saveUserFilterPrefs(false);
       applyFilters();
     });
   }
   if ($("filterStartDate")) {
     $("filterStartDate").addEventListener("change", () => {
-      saveUserFilterPrefs();
+      saveUserFilterPrefs(false);
       applyFilters();
+    });
+  }
+  if ($("btnLoadProgress")) {
+    $("btnLoadProgress").addEventListener("click", () => {
+      fetchBulkOperationsForProgress(STATE.loadGeneration, true);
     });
   }
   if ($("btnResetFilters")) {
@@ -1082,74 +1097,71 @@ function buildDealsCriteria(stage, sinceDate, toDate) {
   return `(${parts.join("and")})`;
 }
 
-// --- OPTION 1: BULK PAGINATED BILLS FETCH FOR GLOBAL PROGRESS BADGES ---
-function buildBillsWindowCriteria(sinceDate, toDate) {
-  const parts = [`(Bill_Status:not_equal:Cancelled)`];
-
-  if (sinceDate) {
-    const startDt = parseDateSafe(sinceDate);
-    const bufferStart = startDt
-      ? new Date(startDt.getFullYear(), startDt.getMonth(), startDt.getDate() - 3)
-      : null;
-    const fromIso = bufferStart ? toIsoDateInput(bufferStart) : sinceDate;
-    parts.push(`(Bill_Date:greater_than:${fromIso})`);
+// --- BULK BILLS FETCH BY EXACT BOOKING_NAME CHUNKS FOR GLOBAL PROGRESS BADGES ---
+async function fetchBulkOperationsForProgress(generationId, isManualTrigger = false) {
+  const targetBookings = STATE.filteredBookings.length ? STATE.filteredBookings : STATE.bookings;
+  if (!targetBookings.length) {
+    if (isManualTrigger) showToast("No visible bookings to calculate progress for.");
+    return;
   }
 
-  if (toDate) {
-    const endDt = parseDateSafe(toDate);
-    const bufferEnd = endDt
-      ? new Date(endDt.getFullYear(), endDt.getMonth(), endDt.getDate() + 45)
-      : null;
-    const toIso = bufferEnd ? toIsoDateInput(bufferEnd) : toDate;
-    parts.push(`(Bill_Date:less_than:${toIso})`);
+  const btn = $("btnLoadProgress");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Loading %...";
   }
+  if (isManualTrigger) showToast(`Loading progress for ${targetBookings.length} booking(s)...`);
 
-  return parts.length === 1 ? parts[0] : `(${parts.join("and")})`;
-}
-
-async function fetchBulkOperationsForProgress(generationId, sinceDate, toDate) {
-  if (!STATE.bookings.length) return;
-
-  const dealIdsSet = new Set(STATE.bookings.map((b) => b.id));
+  const dealIds = targetBookings.map((b) => b.id);
   const groupedByDeal = {};
-  dealIdsSet.forEach((id) => {
+  dealIds.forEach((id) => {
     groupedByDeal[id] = [];
   });
 
-  const criteria = buildBillsWindowCriteria(sinceDate, toDate);
-  let page = 1;
-  let moreRecords = true;
+  const chunkSize = 20;
+  const chunks = [];
+  for (let i = 0; i < dealIds.length; i += chunkSize) {
+    chunks.push(dealIds.slice(i, i + chunkSize));
+  }
 
   try {
-    while (moreRecords && page <= 5) {
+    for (const chunk of chunks) {
       if (generationId !== STATE.loadGeneration) return;
 
-      const res = await ZOHO.CRM.API.searchRecord({
-        Entity: "Bills",
-        Type: "criteria",
-        Query: criteria,
-        page,
-        per_page: 200
-      });
+      const orQuery = chunk.length === 1
+        ? `(Booking_Name:equals:${chunk[0]})`
+        : `(${chunk.map((id) => `(Booking_Name:equals:${id})`).join("or")})`;
 
-      if (generationId !== STATE.loadGeneration) return;
+      let page = 1;
+      let moreRecords = true;
 
-      const batch = Array.isArray(res?.data) ? res.data : [];
-      batch.forEach((op) => {
-        const parentDealId = op?.Booking_Name?.id;
-        if (parentDealId && dealIdsSet.has(parentDealId)) {
-          groupedByDeal[parentDealId].push(op);
-        }
-      });
+      while (moreRecords && page <= 5) {
+        if (generationId !== STATE.loadGeneration) return;
 
-      moreRecords = Boolean(res?.info?.more_records) && batch.length > 0;
-      page++;
+        const res = await ZOHO.CRM.API.searchRecord({
+          Entity: "Bills",
+          Type: "criteria",
+          Query: orQuery,
+          page,
+          per_page: 200
+        }).catch(() => ({ data: [] }));
+
+        const batch = Array.isArray(res?.data) ? res.data : [];
+        batch.forEach((op) => {
+          const parentDealId = op?.Booking_Name?.id;
+          if (parentDealId && groupedByDeal[parentDealId]) {
+            groupedByDeal[parentDealId].push(op);
+          }
+        });
+
+        moreRecords = Boolean(res?.info?.more_records) && batch.length > 0;
+        page++;
+      }
     }
 
     if (generationId !== STATE.loadGeneration) return;
 
     Object.keys(groupedByDeal).forEach((dealId) => {
-      // Preserve already-hydrated full subform records if user already expanded a card
       if (STATE.expandedBookingId === dealId && Array.isArray(STATE.operationsByDeal[dealId])) {
         return;
       }
@@ -1159,8 +1171,15 @@ async function fetchBulkOperationsForProgress(generationId, sinceDate, toDate) {
 
     renderBookingsAccordion();
     if (STATE.activeTab === "finance") renderFinanceOverview();
+    if (isManualTrigger) showToast("Progress updated for all visible bookings!");
   } catch (err) {
-    console.warn("Background bulk Bills progress fetch skipped:", err);
+    console.warn("Bulk Bills progress fetch error:", err);
+    if (isManualTrigger) showToast("Could not load some operation percentages.");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Load Progress";
+    }
   }
 }
 
@@ -1217,8 +1236,9 @@ async function loadBookings(preferredOwnerId = null) {
       await fetchPaginatedDealsProgressive(`(Stage:equals:${stage})`, generationId, preferredOwnerId);
     }
 
-    if (generationId === STATE.loadGeneration) {
-      fetchBulkOperationsForProgress(generationId, sinceDate, toDate);
+    if (generationId === STATE.loadGeneration && !STATE.initialProgressLoaded) {
+      STATE.initialProgressLoaded = true;
+      fetchBulkOperationsForProgress(generationId, false);
     }
   } catch (err) {
     console.error("Error loading Deals:", err);
@@ -1281,20 +1301,14 @@ function buildOwnerFilterOptions(preferredOwnerId = null) {
   const sel = $("filterOwner");
   if (!sel) return;
 
-  let targetOwner = preferredOwnerId || sel.value || "ALL";
-
-  if (!STATE.initialOwnerAutoApplied && preferredOwnerId === null && STATE.currentUser?.id) {
-    STATE.initialOwnerAutoApplied = true;
-    const currentUid = String(STATE.currentUser.id);
-    if (ownersMap[currentUid]) {
-      targetOwner = currentUid;
-    }
-  }
+  const targetOwner = preferredOwnerId || sel.value || "ALL";
 
   sel.innerHTML = `<option value="ALL">All Coordinators</option>` +
     ownerList.map((o) => `<option value="${o.id}">${escapeHtml(o.name)}</option>`).join("");
   if ([...sel.options].some((opt) => opt.value === targetOwner)) {
     sel.value = targetOwner;
+  } else {
+    sel.value = "ALL";
   }
 }
 
@@ -1411,17 +1425,19 @@ function renderBookingsAccordion() {
 
     const loadedOps = STATE.operationsByDeal[b.id];
     const checklistItems = STATE.checklistByDeal[b.id]?.items || [];
-    const hasProgressData = (Array.isArray(loadedOps) && loadedOps.length > 0) || checklistItems.length > 0;
-    const progressHtml = hasProgressData
+    const isOpsResolved = Array.isArray(loadedOps) || checklistItems.length > 0;
+    const progressHtml = isOpsResolved
       ? (() => {
           const prog = computeOperationsProgress(loadedOps || [], b.id);
-          const badgeCls = prog.percent === 100 ? "badge-ok" : (prog.percent > 0 ? "badge-info" : "badge-warn");
+          const badgeCls = prog.percent === 100
+            ? "badge-ok"
+            : (prog.percent > 0 ? "badge-info" : (prog.totalServices === 0 ? "badge-danger" : "badge-warn"));
           return `
             <span class="badge ${badgeCls}">${prog.percent}% (${prog.bookedServices}/${prog.totalServices} booked)</span>
             <span class="subtitle" style="font-size:11px; white-space:nowrap;">${prog.confirmedServices}/${prog.totalServices} conf · ${prog.paidServices}/${prog.totalServices} paid</span>
           `;
         })()
-      : "";
+      : `<span class="subtitle" style="font-size:11px;">Click "Load Progress"</span>`;
 
     return `
       <div class="accordion-item ${isExpanded ? "expanded" : ""}" id="acc_${b.id}">
@@ -1538,7 +1554,7 @@ async function fetchOperationsForDeal(dealId) {
       Entity: "Bills",
       Type: "criteria",
       Query: `(Booking_Name:equals:${dealId})`
-    });
+    }).catch(() => ({ data: [] }));
     const list = (searchRes && searchRes.data) ? searchRes.data : [];
     STATE.operationsByDeal[dealId] = list;
     await hydrateOperationsSubforms(list);
