@@ -3,481 +3,271 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>Bamba Travel — OPS Hub</title>
+  <title>Bamba Operations Hub</title>
   <script src="https://live.zwidgets.com/js-sdk/1.2/ZohoEmbededAppSDK.min.js"></script>
   <style>
     :root {
       --bg: #f4f6f9;
       --surface: #ffffff;
-      --surface-alt: #f8fafc;
-      --border: #e2e8f0;
-      --text: #0f172a;
-      --muted: #64748b;
+      --border: #dfe3e8;
+      --text: #1f2937;
+      --muted: #6b7280;
       --primary: #0f62fe;
       --primary-hover: #0353e9;
-      --navy-bar: #1b2a4a;
-      --navy-border: #121d35;
       --success: #16a34a;
       --success-bg: #dcfce7;
       --warn: #d97706;
       --warn-bg: #fef3c7;
       --danger: #dc2626;
       --danger-bg: #fee2e2;
-      --info-bg: #e0f2fe;
-      --info-text: #0369a1;
-      --radius: 10px;
-      --shadow: 0 2px 8px rgba(15, 23, 42, 0.05);
+      --info: #2563eb;
+      --info-bg: #dbeafe;
+      --radius: 8px;
+      --shadow: 0 1px 3px rgba(0, 0, 0, 0.08);
     }
 
-    * {
-      box-sizing: border-box;
-      margin: 0;
-      padding: 0;
-      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
-    }
-
+    * { box-sizing: border-box; margin: 0; padding: 0; }
     body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Inter, sans-serif;
       background: var(--bg);
       color: var(--text);
       font-size: 13px;
       line-height: 1.45;
     }
 
+    .hidden { display: none !important; }
+    .mono { font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace; }
+    .subtitle { color: var(--muted); font-size: 12px; }
+    .col-nowrap { white-space: nowrap; }
+
+    /* TOPBAR */
     .topbar {
-      background: var(--navy-bar);
-      border-bottom: 1px solid var(--navy-border);
-      padding: 9px 18px;
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 12px 20px;
       display: flex;
-      align-items: center;
       justify-content: space-between;
-      flex-wrap: wrap;
-      gap: 10px;
+      align-items: center;
       position: sticky;
       top: 0;
-      z-index: 30;
-      box-shadow: 0 3px 10px rgba(15, 23, 42, 0.18);
+      z-index: 40;
     }
-
-    .topbar-left {
-      display: flex;
+    .brand { display: flex; align-items: center; gap: 10px; font-weight: 700; font-size: 16px; }
+    .sdk-pill {
+      display: inline-flex;
       align-items: center;
-      gap: 8px;
-      flex-shrink: 0;
-    }
-
-    .topbar-controls {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
       gap: 6px;
-      flex: 1;
-      justify-content: flex-end;
-    }
-
-    .topbar-controls select,
-    .topbar-controls input {
-      padding: 5px 8px;
-      font-size: 12px;
-      height: 30px;
-      background: #ffffff;
-      color: var(--text);
-      border: 1px solid rgba(255, 255, 255, 0.25);
-      border-radius: 6px;
-    }
-
-    .topbar-controls select:focus,
-    .topbar-controls input:focus {
-      outline: none;
-      border-color: #60a5fa;
-      box-shadow: 0 0 0 2px rgba(96, 165, 250, 0.35);
-    }
-
-    .topbar-controls .search-compact {
-      width: 205px;
-      min-width: 150px;
-      border: 1.5px solid #93c5fd;
-      background: #ffffff;
-      font-weight: 500;
-      box-shadow: 0 1px 4px rgba(0, 0, 0, 0.16);
-    }
-
-    .topbar-controls .search-compact:focus {
-      border-color: #3b82f6;
-      box-shadow: 0 0 0 3px rgba(96, 165, 250, 0.4);
-    }
-
-    .btn-reset-navy {
-      background: rgba(255, 255, 255, 0.14);
-      border: 1px solid rgba(255, 255, 255, 0.28);
-      color: #ffffff;
-      padding: 5px 10px;
-      font-size: 11.5px;
+      font-size: 11px;
       font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 999px;
+      background: #f3f4f6;
+      border: 1px solid var(--border);
+    }
+    .dot { width: 8px; height: 8px; border-radius: 50%; background: #9ca3af; }
+    .dot.ok { background: var(--success); }
+    .dot.danger { background: var(--danger); }
+
+    /* TABS & FILTERS BAR */
+    .toolbar {
+      background: var(--surface);
+      border-bottom: 1px solid var(--border);
+      padding: 10px 20px;
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+      align-items: center;
+      justify-content: space-between;
+    }
+    .tabs { display: flex; gap: 6px; }
+    .tab-btn {
+      padding: 6px 14px;
+      border: 1px solid var(--border);
+      background: #f9fafb;
       border-radius: 6px;
       cursor: pointer;
-      height: 30px;
-      transition: 0.15s;
+      font-weight: 600;
+      font-size: 12px;
+      color: var(--muted);
+    }
+    .tab-btn.active {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+    }
+
+    .filters-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      align-items: center;
+    }
+    select, input[type="text"], input[type="date"], input[type="number"], input[type="email"], textarea {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 6px 10px;
+      font-size: 12px;
+      background: #fff;
+      color: var(--text);
+      font-family: inherit;
+    }
+    select:focus, input:focus, textarea:focus {
+      outline: none;
+      border-color: var(--primary);
+      box-shadow: 0 0 0 2px rgba(15, 98, 254, 0.15);
+    }
+
+    .search-wrap {
+      position: relative;
+      display: inline-flex;
+      align-items: center;
+    }
+    .search-wrap input {
+      padding-right: 26px;
+      min-width: 220px;
+    }
+    .search-clear-btn {
+      position: absolute;
+      right: 6px;
+      background: transparent;
+      border: none;
+      color: var(--muted);
+      cursor: pointer;
+      font-size: 12px;
+      padding: 2px 4px;
+      line-height: 1;
+    }
+    .search-clear-btn:hover { color: var(--text); }
+
+    /* BUTTONS */
+    .btn {
+      border: 1px solid transparent;
+      border-radius: 6px;
+      padding: 6px 12px;
+      font-size: 12px;
+      font-weight: 600;
+      cursor: pointer;
       display: inline-flex;
       align-items: center;
       gap: 5px;
+      transition: background 0.15s ease;
     }
-
-    .btn-reset-navy:hover:not(:disabled) {
-      background: rgba(255, 255, 255, 0.24);
-      border-color: rgba(255, 255, 255, 0.45);
+    .btn:disabled { opacity: 0.55; cursor: not-allowed; }
+    .btn-primary { background: var(--primary); color: #fff; }
+    .btn-primary:hover:not(:disabled) { background: var(--primary-hover); }
+    .btn-secondary { background: #fff; border-color: var(--border); color: var(--text); }
+    .btn-secondary:hover:not(:disabled) { background: #f3f4f6; }
+    .btn-secondary.has-active-filters {
+      border-color: var(--primary);
+      background: var(--info-bg);
+      color: var(--primary);
     }
-
-    .btn-reset-navy:disabled {
-      opacity: 0.65;
-      cursor: wait;
-    }
-
-    .btn-reset-navy.has-active-filters {
-      background: rgba(96, 165, 250, 0.28);
-      border-color: #93c5fd;
-    }
-
-    .filter-count-pill {
-      background: #3b82f6;
-      color: #ffffff;
-      font-size: 10px;
-      font-weight: 700;
-      padding: 1px 5px;
-      border-radius: 999px;
-    }
-
-    .btn-progress-navy {
-      background: var(--primary);
-      border: 1px solid #60a5fa;
-      color: #ffffff;
-      padding: 5px 11px;
-      font-size: 11.5px;
-      font-weight: 600;
-      border-radius: 6px;
-      cursor: pointer;
-      height: 30px;
-      transition: 0.15s;
-    }
-
-    .btn-progress-navy:hover:not(:disabled) {
-      background: var(--primary-hover);
-    }
-
-    .btn-progress-navy:disabled {
-      opacity: 0.65;
-      cursor: wait;
-    }
-
-    .subtitle {
+    .btn-sm { padding: 4px 9px; font-size: 11px; }
+    .btn-icon {
+      background: transparent;
+      border: none;
       color: var(--muted);
-      font-size: 12px;
+      cursor: pointer;
+      padding: 2px 6px;
+      font-size: 13px;
+      border-radius: 4px;
     }
+    .btn-icon:hover { background: #fee2e2; color: var(--danger); }
 
+    /* CONTAINER & SEARCH BANNER */
+    .container { max-width: 1440px; margin: 16px auto; padding: 0 20px; }
     .search-scope-banner {
-      background: #eff6ff;
-      border: 1px solid #bfdbfe;
-      color: #1e40af;
-      padding: 7px 14px;
-      border-radius: 8px;
-      font-size: 12px;
+      background: var(--info-bg);
+      border: 1px solid #93c5fd;
+      color: #1e3a8a;
+      padding: 8px 14px;
+      border-radius: var(--radius);
       margin-bottom: 12px;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 10px;
-    }
-
-    .tabs {
-      display: flex;
-      gap: 4px;
-      background: rgba(255, 255, 255, 0.12);
-      padding: 3px;
-      border-radius: 8px;
-      border: 1px solid rgba(255, 255, 255, 0.14);
-    }
-
-    .tab-btn {
-      border: none;
-      background: transparent;
-      padding: 5px 12px;
-      border-radius: 6px;
-      font-weight: 600;
       font-size: 12px;
-      color: #cbd5e1;
-      cursor: pointer;
-      transition: 0.15s;
     }
 
-    .tab-btn:hover {
-      color: #ffffff;
-    }
-
-    .tab-btn.active {
-      background: #ffffff;
-      color: var(--navy-bar);
-      box-shadow: 0 1px 3px rgba(0, 0, 0, 0.2);
-    }
-
-    .status-dot {
-      width: 10px;
-      height: 10px;
-      border-radius: 50%;
-      display: inline-block;
-      flex-shrink: 0;
-      margin-left: 4px;
-      cursor: help;
-    }
-
-    .status-dot.dot-ok {
-      background: #22c55e;
-      box-shadow: 0 0 0 3px rgba(34, 197, 94, 0.28);
-    }
-
-    .status-dot.dot-warn {
-      background: #f59e0b;
-      box-shadow: 0 0 0 3px rgba(245, 158, 11, 0.28);
-    }
-
-    .status-dot.dot-danger {
-      background: #ef4444;
-      box-shadow: 0 0 0 3px rgba(239, 68, 68, 0.28);
-    }
-
-    input, select, textarea {
-      padding: 7px 10px;
-      border: 1px solid var(--border);
-      border-radius: 6px;
-      font-size: 13px;
-      background: var(--surface);
-      color: var(--text);
-    }
-
-    input:focus, select:focus, textarea:focus {
-      outline: none;
-      border-color: var(--primary);
-    }
-
-    .container {
-      padding: 18px 24px;
-      max-width: 1520px;
-      margin: 0 auto;
-    }
-
-    .section-header {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      margin-bottom: 14px;
-    }
-
-    .section-header h2 {
-      font-size: 16px;
-      font-weight: 700;
-    }
-
-    .btn {
-      padding: 7px 13px;
-      border-radius: 6px;
-      font-weight: 600;
-      font-size: 12px;
-      cursor: pointer;
-      border: 1px solid transparent;
-      display: inline-flex;
-      align-items: center;
-      gap: 6px;
-      transition: 0.15s;
-    }
-
-    .btn-sm {
-      padding: 5px 10px;
-      font-size: 11.5px;
-    }
-
-    .btn-primary {
-      background: var(--primary);
-      color: #fff;
-    }
-
-    .btn-primary:hover {
-      background: var(--primary-hover);
-    }
-
-    .btn-secondary {
-      background: var(--surface);
-      border-color: var(--border);
-      color: var(--text);
-    }
-
-    .btn-secondary:hover {
-      background: var(--bg);
-    }
-
-    .btn-icon {
-      background: transparent;
-      border: none;
-      font-size: 16px;
-      cursor: pointer;
-      color: var(--muted);
-    }
-
+    /* BADGES */
     .badge {
       display: inline-flex;
       align-items: center;
       gap: 4px;
-      padding: 3px 9px;
+      padding: 2px 8px;
       border-radius: 999px;
       font-size: 11px;
-      font-weight: 700;
+      font-weight: 600;
+      background: #f3f4f6;
+      color: #374151;
     }
-
-    .badge-ok { background: var(--success-bg); color: var(--success); }
-    .badge-warn { background: var(--warn-bg); color: var(--warn); }
-    .badge-danger { background: var(--danger-bg); color: var(--danger); }
-    .badge-info { background: var(--info-bg); color: var(--info-text); }
+    .badge-ok { background: var(--success-bg); color: #166534; }
+    .badge-warn { background: var(--warn-bg); color: #92400e; }
+    .badge-danger { background: var(--danger-bg); color: #991b1b; }
+    .badge-info { background: var(--info-bg); color: #1e40af; }
 
     .plat-badge {
       display: inline-block;
-      padding: 2px 8px;
-      border-radius: 5px;
-      font-size: 11px;
-      font-weight: 700;
-      letter-spacing: 0.2px;
-    }
-
-    .plat-bamba { background: #dcfce7; color: #15803d; border: 1px solid #86efac; }
-    .plat-bedmc { background: #dbeafe; color: #1d4ed8; border: 1px solid #93c5fd; }
-    .plat-baboo { background: #f3e8ff; color: #7e22ce; border: 1px solid #d8b4fe; }
-    .plat-other { background: #f1f5f9; color: #334155; border: 1px solid #cbd5e1; }
-
-    .ops-stage-select {
-      padding: 4px 8px;
-      border-radius: 999px;
-      font-size: 11px;
-      font-weight: 700;
-      cursor: pointer;
-      border: 1px solid transparent;
-      max-width: 245px;
-    }
-
-    .ops-stage-select.stage-danger { background: var(--danger-bg); color: var(--danger); border-color: #fecaca; }
-    .ops-stage-select.stage-warn { background: var(--warn-bg); color: var(--warn); border-color: #fde68a; }
-    .ops-stage-select.stage-info { background: var(--info-bg); color: var(--info-text); border-color: #bae6fd; }
-    .ops-stage-select.stage-ok { background: var(--success-bg); color: var(--success); border-color: #bbf7d0; }
-
-    .copy-inline {
-      cursor: pointer;
-      border-bottom: 1px dashed #94a3b8;
-      transition: color 0.15s;
-    }
-
-    .copy-inline:hover {
-      color: var(--primary);
-      border-bottom-color: var(--primary);
-    }
-
-    .copy-btn-mini {
-      background: var(--surface);
-      border: 1px solid var(--border);
+      padding: 2px 7px;
       border-radius: 4px;
-      padding: 2px 6px;
-      font-size: 10.5px;
-      font-weight: 600;
-      color: var(--muted);
-      cursor: pointer;
+      font-size: 10px;
+      font-weight: 700;
+      text-transform: uppercase;
+      letter-spacing: 0.3px;
     }
+    .plat-bamba { background: #dcfce7; color: #166534; }
+    .plat-bedmc { background: #e0e7ff; color: #3730a3; }
+    .plat-baboo { background: #fef3c7; color: #92400e; }
+    .plat-other { background: #f3f4f6; color: #374151; }
 
-    .copy-btn-mini:hover {
-      color: var(--primary);
-      border-color: var(--primary);
-    }
+    .copy-inline { cursor: pointer; border-bottom: 1px dashed rgba(0, 0, 0, 0.25); }
+    .copy-inline:hover { color: var(--primary); }
 
-    .accordion-list {
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
-    }
-
+    /* ACCORDION BOOKINGS LIST */
+    .accordion-list { display: flex; flex-direction: column; gap: 10px; }
     .accordion-item {
       background: var(--surface);
       border: 1px solid var(--border);
       border-radius: var(--radius);
       box-shadow: var(--shadow);
       overflow: hidden;
-      transition: border-color 0.15s, box-shadow 0.15s;
     }
-
-    .accordion-item.expanded {
-      border: 3px solid var(--primary);
-      box-shadow: 0 4px 14px rgba(15, 98, 254, 0.14);
-    }
-
+    .accordion-item.expanded { border-color: #93c5fd; }
     .accordion-header {
-      padding: 14px 18px;
+      padding: 12px 16px;
       display: grid;
-      grid-template-columns: 115px 1.6fr 1fr 1.2fr 36px;
+      grid-template-columns: 150px 1fr 200px 260px 24px;
+      gap: 12px;
       align-items: center;
-      gap: 14px;
       cursor: pointer;
-      background: var(--surface);
+      transition: background 0.12s ease;
     }
+    .accordion-header:hover { background: #f9fafb; }
+    .acc-id-col { display: flex; flex-direction: column; gap: 4px; align-items: flex-start; }
+    .acc-title { font-weight: 700; font-size: 14px; color: var(--text); }
+    .acc-sub { font-size: 12px; color: var(--muted); margin-top: 2px; }
+    .acc-dates-col { display: flex; flex-direction: column; gap: 2px; font-size: 12px; }
+    .acc-status-col { display: flex; flex-direction: column; gap: 5px; align-items: flex-end; }
+    .acc-chevron { text-align: right; color: var(--muted); font-size: 11px; transition: transform 0.2s; }
+    .accordion-item.expanded .acc-chevron { transform: rotate(180deg); }
 
-    .accordion-header:hover {
-      background: #f8fafc;
+    .ops-stage-select {
+      font-weight: 600;
+      font-size: 11px;
+      padding: 4px 8px;
+      border-radius: 6px;
+      cursor: pointer;
     }
+    .ops-stage-select.stage-danger { background: var(--danger-bg); color: #991b1b; border-color: #fca5a5; }
+    .ops-stage-select.stage-warn { background: var(--warn-bg); color: #92400e; border-color: #fcd34d; }
+    .ops-stage-select.stage-info { background: var(--info-bg); color: #1e40af; border-color: #93c5fd; }
+    .ops-stage-select.stage-ok { background: var(--success-bg); color: #166534; border-color: #86efac; }
 
-    .acc-id-col {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-
-    .acc-main-col {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-    }
-
-    .acc-title {
-      font-weight: 700;
-      font-size: 14px;
-      color: var(--text);
-    }
-
-    .acc-sub {
-      font-size: 12px;
-      color: var(--muted);
-    }
-
-    .acc-dates-col {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-      font-size: 12px;
-    }
-
-    .acc-status-col {
-      display: flex;
-      flex-direction: column;
-      align-items: flex-end;
-      gap: 5px;
-    }
-
-    .acc-chevron {
-      text-align: center;
-      font-size: 13px;
-      color: var(--muted);
-      transition: transform 0.2s;
-    }
-
-    .accordion-item.expanded .acc-chevron {
-      transform: rotate(180deg);
-      color: var(--primary);
-    }
-
+    /* ACCORDION BODY */
     .accordion-body {
       border-top: 1px solid var(--border);
-      background: var(--surface-alt);
-      padding: 16px 18px;
+      background: #fafbfc;
+      padding: 16px;
       display: flex;
       flex-direction: column;
       gap: 14px;
@@ -486,503 +276,329 @@
     .booking-subheader {
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 8px;
-      padding: 12px 16px;
-      display: flex;
-      flex-direction: column;
-      gap: 10px;
+      border-radius: var(--radius);
+      padding: 12px 14px;
     }
-
     .subheader-top {
       display: flex;
+      flex-wrap: wrap;
       justify-content: space-between;
       align-items: center;
-      flex-wrap: wrap;
       gap: 10px;
       padding-bottom: 10px;
-      border-bottom: 1px dashed var(--border);
+      border-bottom: 1px solid #f1f5f9;
     }
-
-    .subheader-id-group {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      flex-wrap: wrap;
-    }
-
+    .subheader-id-group { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
     .copyable-id-box {
       display: inline-flex;
       align-items: center;
       gap: 6px;
       background: #f1f5f9;
-      border: 1px solid var(--border);
-      padding: 4px 10px;
-      border-radius: 6px;
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+      padding: 3px 8px;
+      border-radius: 5px;
+      font-family: monospace;
       font-weight: 700;
-      font-size: 12.5px;
     }
-
+    .copy-btn-mini {
+      background: #fff;
+      border: 1px solid var(--border);
+      border-radius: 4px;
+      padding: 1px 6px;
+      font-size: 10px;
+      cursor: pointer;
+    }
     .subheader-grid {
       display: grid;
       grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
       gap: 12px;
+      margin-top: 10px;
     }
+    .meta-item { display: flex; flex-direction: column; gap: 2px; }
+    .meta-label { font-size: 11px; color: var(--muted); font-weight: 600; text-transform: uppercase; }
+    .meta-val { font-size: 12px; color: var(--text); font-weight: 500; }
 
-    .meta-item {
-      display: flex;
-      flex-direction: column;
-      gap: 2px;
-    }
-
-    .meta-label {
-      font-size: 10.5px;
-      font-weight: 700;
-      text-transform: uppercase;
-      color: var(--muted);
-    }
-
-    .meta-val {
-      font-size: 12.5px;
-      font-weight: 500;
-      color: var(--text);
-    }
-
+    /* INNER DRAWERS */
     .inner-drawer {
       background: var(--surface);
       border: 1px solid var(--border);
-      border-radius: 8px;
+      border-radius: var(--radius);
       overflow: hidden;
     }
-
     .inner-drawer-header {
       padding: 9px 14px;
       background: #f8fafc;
+      border-bottom: 1px solid var(--border);
       display: flex;
       justify-content: space-between;
       align-items: center;
       cursor: pointer;
-      font-weight: 700;
-      font-size: 12px;
-      color: var(--text);
-    }
-
-    .inner-drawer-header:hover {
-      background: #f1f5f9;
-    }
-
-    .inner-drawer-body {
-      padding: 12px 14px;
-      border-top: 1px solid var(--border);
-    }
-
-    .note-card {
-      background: #fffbeb;
-      border: 1px solid #fde68a;
-      border-radius: 6px;
-      padding: 8px 12px;
-      margin-bottom: 8px;
-    }
-
-    .note-card-meta {
-      font-size: 11px;
-      color: #92400e;
       font-weight: 600;
-      margin-bottom: 4px;
+      font-size: 12px;
+    }
+    .inner-drawer-body { padding: 12px 14px; }
+
+    /* TABLES */
+    table { width: 100%; border-collapse: collapse; font-size: 12px; }
+    th {
+      text-align: left;
+      padding: 8px 10px;
+      background: #f8fafc;
+      border-bottom: 1px solid var(--border);
+      color: var(--muted);
+      font-weight: 600;
+      font-size: 11px;
+      text-transform: uppercase;
+    }
+    td {
+      padding: 9px 10px;
+      border-bottom: 1px solid #f1f5f9;
+      vertical-align: top;
+    }
+    tr:last-child td { border-bottom: none; }
+    .plan-pending-row { background: #fffbeb; }
+
+    .ops-table-box {
+      background: var(--surface);
+      border: 1px solid var(--border);
+      border-radius: var(--radius);
+      overflow: hidden;
+    }
+    .ops-table-header {
+      padding: 10px 14px;
+      background: #f8fafc;
+      border-bottom: 1px solid var(--border);
+      display: flex;
+      flex-wrap: wrap;
+      justify-content: space-between;
+      align-items: center;
+      gap: 10px;
+      font-weight: 700;
+    }
+    .progress-pill-wrap { display: flex; align-items: center; gap: 8px; }
+    .progress-track {
+      width: 90px;
+      height: 6px;
+      background: #e5e7eb;
+      border-radius: 999px;
+      overflow: hidden;
+    }
+    .progress-fill { height: 100%; background: var(--success); transition: width 0.25s ease; }
+
+    .plan-selection-bar {
+      background: var(--info-bg);
+      padding: 8px 14px;
+      border-bottom: 1px solid #bfdbfe;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      gap: 8px;
+      gap: 10px;
     }
+    .plan-date-input { padding: 3px 6px; font-size: 11px; }
 
-    .note-card-text {
-      font-size: 12.5px;
-      color: #451a03;
-      line-height: 1.5;
-      word-break: break-word;
+    .service-line-list { display: flex; flex-direction: column; gap: 5px; }
+    .service-line-item { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+    .time-pill {
+      font-size: 11px;
+      background: #f1f5f9;
+      padding: 1px 6px;
+      border-radius: 4px;
+      color: #334155;
     }
-
-    .note-card-text p {
-      margin: 0 0 6px 0;
+    .time-pill.pending { color: var(--warn); background: var(--warn-bg); }
+    .hotel-nights-pill {
+      font-size: 11px;
+      background: #ede9fe;
+      color: #5b21b6;
+      padding: 1px 7px;
+      border-radius: 4px;
+      font-weight: 600;
     }
-
-    .note-card-text p:last-child {
-      margin-bottom: 0;
+    .op-note-callout {
+      margin-top: 5px;
+      font-size: 11px;
+      color: #4b5563;
+      background: #f9fafb;
+      padding: 4px 8px;
+      border-left: 2px solid #9ca3af;
+      border-radius: 3px;
     }
+    .product-clean-title { font-weight: 600; }
+    .product-clean-sub { font-size: 11px; color: var(--muted); }
 
-    .note-card-text ul, .note-card-text ol {
-      margin: 4px 0 6px 18px;
+    /* NOTES & ATTACHMENTS */
+    .note-card {
+      border: 1px solid var(--border);
+      border-radius: 6px;
+      padding: 9px 12px;
+      margin-bottom: 8px;
+      background: #fff;
     }
-
-    .note-card-text a {
-      color: var(--primary);
-      text-decoration: underline;
+    .note-card-meta {
+      font-size: 11px;
+      color: var(--muted);
+      margin-bottom: 4px;
+      display: flex;
+      justify-content: space-between;
     }
-
+    .note-card-text { font-size: 12px; word-break: break-word; }
     .attachment-strip {
       display: flex;
       flex-wrap: wrap;
       gap: 6px;
-      margin-top: 8px;
+      margin-top: 6px;
       padding-top: 6px;
-      border-top: 1px dashed #fcd34d;
+      border-top: 1px dashed var(--border);
     }
-
     .attachment-chip {
-      display: inline-flex;
-      align-items: center;
-      gap: 5px;
-      background: #ffffff;
-      border: 1px solid #f59e0b;
-      color: #92400e;
-      padding: 3px 9px;
-      border-radius: 6px;
+      background: #eff6ff;
+      border: 1px solid #bfdbfe;
+      color: #1d4ed8;
+      border-radius: 5px;
+      padding: 3px 8px;
       font-size: 11px;
-      font-weight: 600;
       cursor: pointer;
-      text-decoration: none;
     }
-
-    .attachment-chip:hover {
-      background: #fef3c7;
-      color: #78350f;
-    }
-
     .attachments-banner {
       background: #eff6ff;
       border: 1px solid #bfdbfe;
       border-radius: 6px;
       padding: 8px 12px;
-      margin-bottom: 8px;
-      display: flex;
-      flex-wrap: wrap;
-      justify-content: space-between;
-      align-items: center;
-      gap: 8px;
-    }
-
-    .add-note-row {
-      display: flex;
-      gap: 8px;
-      margin-top: 8px;
-    }
-
-    .add-note-row input {
-      flex: 1;
-    }
-
-    .ops-table-box {
-      background: var(--surface);
-      border: 1px solid var(--border);
-      border-radius: 8px;
-      overflow: hidden;
-    }
-
-    .ops-table-header {
-      padding: 10px 14px;
-      background: #f1f5f9;
-      border-bottom: 1px solid var(--border);
+      margin-bottom: 10px;
       display: flex;
       justify-content: space-between;
       align-items: center;
-      flex-wrap: wrap;
-      gap: 10px;
-      font-weight: 700;
-      font-size: 12.5px;
-    }
-
-    .progress-pill-wrap {
-      display: flex;
-      align-items: center;
-      gap: 10px;
-      font-size: 11.5px;
-    }
-
-    .progress-track {
-      width: 90px;
-      height: 7px;
-      background: #cbd5e1;
-      border-radius: 999px;
-      overflow: hidden;
-    }
-
-    .progress-fill {
-      height: 100%;
-      background: var(--success);
-      transition: width 0.25s ease;
-    }
-
-    .plan-selection-bar {
-      background: #eff6ff;
-      border-bottom: 1px solid #bfdbfe;
-      padding: 8px 14px;
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-      flex-wrap: wrap;
       gap: 10px;
     }
+    .add-note-row { display: flex; gap: 8px; margin-top: 8px; }
+    .add-note-row input[type="text"] { flex: 1; }
 
-    .plan-pending-row {
-      background: #fffdf5;
-    }
-
-    .plan-pending-row:hover {
-      background: #fef9e7;
-    }
-
-    .plan-chk {
-      margin-top: 5px;
-      width: 15px;
-      height: 15px;
-      cursor: pointer;
-    }
-
-    .plan-date-input {
-      padding: 3px 6px;
-      font-size: 11.5px;
-      font-weight: 600;
-      border: 1px solid #cbd5e1;
-      border-radius: 5px;
-      background: #ffffff;
-      color: var(--text);
-      max-width: 128px;
-    }
-
-    .plan-date-input:hover,
-    .plan-date-input:focus {
-      border-color: var(--primary);
-    }
-
-    .service-line-list {
-      display: flex;
-      flex-direction: column;
-      gap: 4px;
-    }
-
-    .service-line-item {
-      display: flex;
-      align-items: center;
-      flex-wrap: wrap;
-      gap: 6px;
-      font-size: 12.5px;
-    }
-
-    .time-pill {
-      display: inline-flex;
-      align-items: center;
-      gap: 3px;
-      padding: 1px 7px;
-      border-radius: 4px;
-      font-size: 11px;
-      font-weight: 600;
-      background: #eef2ff;
-      color: #3730a3;
-      border: 1px solid #c7d2fe;
-    }
-
-    .time-pill.pending {
-      background: #f1f5f9;
-      color: #64748b;
-      border-color: #cbd5e1;
-    }
-
-    .product-clean-title {
-      font-weight: 600;
-      color: var(--text);
-    }
-
-    .product-clean-sub {
-      font-size: 11.5px;
-      color: var(--muted);
-      margin-top: 2px;
-    }
-
-    .table-wrapper {
-      background: var(--surface);
-      border-radius: var(--radius);
-      box-shadow: var(--shadow);
-      overflow-x: auto;
-      border: 1px solid var(--border);
-    }
-
-    table {
-      width: 100%;
-      border-collapse: collapse;
-      text-align: left;
-    }
-
-    th {
-      background: #f8fafc;
-      padding: 10px 14px;
-      font-size: 11px;
-      font-weight: 700;
-      text-transform: uppercase;
-      color: var(--muted);
-      border-bottom: 1px solid var(--border);
-    }
-
-    td {
-      padding: 11px 14px;
-      border-bottom: 1px solid var(--border);
-      vertical-align: top;
-    }
-
-    tr:last-child td {
-      border-bottom: none;
-    }
-
-    tr:hover {
-      background: #f8fafc;
-    }
-
-    .mono {
-      font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-    }
-
-    .empty-state {
-      text-align: center;
-      padding: 28px;
-      color: var(--muted);
-      background: var(--surface);
-      border-radius: var(--radius);
-    }
-
-    .tab-view.hidden, .hidden {
-      display: none !important;
-    }
-
-    .modal {
+    /* MODALS */
+    .modal-backdrop {
       position: fixed;
       inset: 0;
-      background: rgba(15, 23, 42, 0.5);
+      background: rgba(15, 23, 42, 0.55);
       display: flex;
-      justify-content: center;
       align-items: center;
+      justify-content: center;
+      padding: 16px;
       z-index: 100;
-      padding: 20px;
     }
-
     .modal-card {
       background: var(--surface);
-      border-radius: var(--radius);
+      border-radius: 10px;
       width: 100%;
-      max-width: 540px;
+      max-width: 720px;
       max-height: 90vh;
       display: flex;
       flex-direction: column;
-      box-shadow: 0 20px 30px rgba(0, 0, 0, 0.18);
+      box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.2);
     }
-
-    .modal-wide {
-      max-width: 1160px;
-    }
-
-    .modal-header, .modal-footer {
-      padding: 14px 20px;
+    .modal-card.wide { max-width: 1120px; }
+    .modal-header {
+      padding: 14px 18px;
       border-bottom: 1px solid var(--border);
       display: flex;
       justify-content: space-between;
       align-items: center;
     }
-
+    .modal-body { padding: 16px 18px; overflow-y: auto; flex: 1; }
     .modal-footer {
-      border-bottom: none;
+      padding: 12px 18px;
       border-top: 1px solid var(--border);
+      display: flex;
       justify-content: flex-end;
-      gap: 10px;
-    }
-
-    .modal-body {
-      padding: 18px 20px;
-      overflow-y: auto;
-      display: flex;
-      flex-direction: column;
-      gap: 12px;
-    }
-
-    .bulk-controls {
-      display: flex;
-      justify-content: space-between;
-      align-items: center;
-    }
-
-    .form-group {
-      display: flex;
-      flex-direction: column;
-      gap: 5px;
-    }
-
-    .form-group label {
-      font-size: 12px;
-      font-weight: 600;
-      color: var(--text);
-    }
-
-    .form-grid-2 {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 12px;
-    }
-
-    .checkbox-label {
-      display: flex;
-      align-items: center;
       gap: 8px;
-      font-weight: 600;
-      cursor: pointer;
+      background: #f9fafb;
+      border-radius: 0 0 10px 10px;
+    }
+    .form-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(200px, 1fr));
+      gap: 12px;
+    }
+    .form-group { display: flex; flex-direction: column; gap: 4px; }
+    .form-group label { font-size: 11px; font-weight: 600; color: var(--muted); }
+
+    .empty-state {
+      padding: 28px 16px;
+      text-align: center;
+      color: var(--muted);
+      background: var(--surface);
+      border-radius: var(--radius);
     }
 
-    .divider {
-      border: none;
-      border-top: 1px solid var(--border);
-      margin: 4px 0;
-    }
-
+    /* TOAST */
     .toast {
       position: fixed;
-      bottom: 24px;
-      right: 24px;
-      background: #0f172a;
+      bottom: 20px;
+      right: 20px;
+      background: #111827;
       color: #fff;
-      padding: 11px 16px;
+      padding: 10px 16px;
       border-radius: 8px;
-      font-weight: 600;
-      font-size: 12.5px;
+      font-size: 12px;
+      font-weight: 500;
+      box-shadow: 0 10px 15px -3px rgba(0, 0, 0, 0.25);
       z-index: 200;
-      box-shadow: 0 10px 20px rgba(0, 0, 0, 0.22);
+      opacity: 0;
+      transform: translateY(10px);
+      pointer-events: none;
+      transition: all 0.2s ease;
+    }
+    .toast.show { opacity: 1; transform: translateY(0); }
+
+    @media (max-width: 960px) {
+      .accordion-header {
+        grid-template-columns: 1fr;
+        gap: 6px;
+      }
+      .acc-status-col { align-items: flex-start; }
     }
   </style>
 </head>
 <body>
   <header class="topbar">
-    <div class="topbar-left">
-      <nav class="tabs" id="mainTabs">
-        <button class="tab-btn active" data-tab="operations">Operations</button>
-        <button class="tab-btn" data-tab="finance">Finance</button>
-      </nav>
+    <div class="brand">
+      <span>🧭 Bamba Operations Hub</span>
+      <span class="badge" id="bookingsCount">0</span>
+    </div>
+    <div class="sdk-pill">
+      <span class="dot" id="sdkDot"></span>
+      <span id="sdkStatusText">Connecting Zoho CRM...</span>
+    </div>
+  </header>
+
+  <section class="toolbar">
+    <div class="tabs" id="mainTabs">
+      <button type="button" class="tab-btn active" data-tab="bookings">Bookings &amp; Operations</button>
+      <button type="button" class="tab-btn" data-tab="finance">Finance &amp; Margins</button>
     </div>
 
-    <div class="topbar-controls">
-      <select id="filterStage" title="Sales Stage">
+    <div class="filters-row">
+      <div class="search-wrap">
+        <input type="text" id="searchInput" placeholder="Search Booking #, Client, Trip..." />
+        <button type="button" id="btnClearSearchInput" class="search-clear-btn hidden" title="Clear search">✕</button>
+      </div>
+
+      <select id="filterStage" title="Deal Stage">
         <option value="Booking Won" selected>Booking Won</option>
-        <option value="Amendment">Amendment</option>
-        <option value="Closed Won">Closed Won</option>
+        <option value="Finalized">Finalized</option>
+        <option value="Cancelled">Cancelled</option>
       </select>
 
       <select id="filterPlatform" title="Brand / Platform">
-        <option value="ALL">All Brands</option>
         <option value="Bamba Travel" selected>Bamba Travel</option>
-        <option value="BeDMC">BeDMC (All DMCs)</option>
+        <option value="BeDMC">BeDMC (All)</option>
         <option value="Baboo Travel">Baboo Travel</option>
+        <option value="ALL">All Platforms</option>
       </select>
 
-      <select id="filterOwner" title="Coordinator (Owner)">
-        <option value="ALL" selected>All Coordinators</option>
+      <select id="filterOwner" title="Coordinator">
+        <option value="ALL">All Coordinators</option>
       </select>
 
-      <select id="filterStartDate" title="Quick Window">
-        <option value="ALL" selected>Custom Range</option>
+      <select id="filterStartDate" title="Quick Departure Window">
+        <option value="ALL">All Departures</option>
         <option value="NEXT_7">Next 7 Days</option>
         <option value="NEXT_14">Next 14 Days</option>
         <option value="THIS_MONTH">This Month</option>
@@ -992,200 +608,107 @@
       <input type="date" id="filterSinceDate" title="Trips From" />
       <input type="date" id="filterToDate" title="Trips To" />
 
-      <input type="text" id="searchInput" class="search-compact" placeholder="🔍 Search #ID, pax (all dates)..." title="Searches across all dates in OPS Hub & CRM" />
-
-      <button type="button" id="btnAdvancedFilters" class="btn-reset-navy" title="Additional Filters & Sorting">
-        Filters <span id="advFilterBadge" class="filter-count-pill hidden">0</span>
+      <button type="button" class="btn btn-secondary" id="btnAdvancedFilters">
+        ⚙️ Filters <span class="badge badge-info hidden" id="advFilterBadge">0</span>
       </button>
-      <button type="button" id="btnLoadProgress" class="btn-progress-navy" title="Recalculate % progress from Operations & sync to CRM">Sync %</button>
-      <button type="button" id="btnResetFilters" class="btn-reset-navy" title="Reset to Bamba Travel · All Coordinators · Next 30 days">Reset</button>
 
-      <span id="sdkStatus" class="status-dot dot-warn" title="Connecting to Zoho..."></span>
+      <button type="button" class="btn btn-secondary" id="btnLoadProgress" title="Recalculate operations progress">Sync %</button>
+      <button type="button" class="btn btn-secondary" id="btnResetFilters" title="Reset all filters">Reset</button>
     </div>
-  </header>
+  </section>
 
   <main class="container">
-    <!-- TAB 1: BOOKINGS ACCORDION -->
-    <div id="tab-operations" class="tab-view active">
-      <div class="section-header">
-        <div>
-          <h2>Bookings &amp; Operational Services (<span id="bookingsCount">0</span>)</h2>
-          <span class="subtitle">Chronological trip list · Click any Booking to manage passengers, schedules, confirmations &amp; supplier operations</span>
-        </div>
-      </div>
+    <div id="searchScopeBanner" class="search-scope-banner hidden">
+      <span>🔎 <strong>Global Search Active:</strong> Showing matches across all dates, platforms &amp; coordinators.</span>
+      <button type="button" class="btn btn-secondary btn-sm" id="btnClearSearchScope">Clear Search &amp; Restore Filters</button>
+    </div>
 
-      <div id="searchScopeBanner" class="search-scope-banner hidden">
-        <span>🔍 Searching across <strong>all trip dates</strong> (date range filter temporarily bypassed while search is active).</span>
-        <button type="button" class="btn btn-secondary btn-sm" id="btnClearSearchScope">Clear Search</button>
-      </div>
-
-      <div id="bookingsAccordion" class="accordion-list">
-        <div class="empty-state">Loading Bookings...</div>
+    <div id="tab-bookings" class="tab-view">
+      <div class="accordion-list" id="bookingsAccordion">
+        <div class="empty-state">Initializing Zoho CRM connection...</div>
       </div>
     </div>
 
-    <!-- TAB 2: FINANCIALS & MARGINS -->
     <div id="tab-finance" class="tab-view hidden">
-      <div class="section-header">
-        <div>
-          <h2>Booking Profitability &amp; Supplier Spend</h2>
-          <span class="subtitle">Net Sale vs. Quoted Cost vs. Actual Operations Total</span>
-        </div>
-      </div>
-      <div class="table-wrapper" id="financeContainer"></div>
+      <div id="financeContainer"></div>
     </div>
   </main>
 
-  <!-- MODAL: ADVANCED FILTERS & SORTING -->
-  <div id="advFiltersModal" class="modal hidden">
-    <div class="modal-card">
+  <!-- MODAL: ADVANCED FILTERS -->
+  <div id="advFiltersModal" class="modal-backdrop hidden">
+    <div class="modal-card" style="max-width: 480px;">
       <div class="modal-header">
-        <div>
-          <h3>Additional Filters &amp; View Order</h3>
-          <span class="subtitle">Filter by trip duration, category, or completion status</span>
-        </div>
-        <button class="btn-icon" id="closeAdvFiltersModal">✕</button>
+        <strong>⚙️ Extra Filters &amp; Sorting</strong>
+        <button type="button" class="btn-icon" id="closeAdvFiltersModal">✕</button>
       </div>
       <div class="modal-body">
-        <div class="form-group">
-          <label>Sort Order</label>
-          <select id="advSortOrder">
-            <option value="CHRONOLOGICAL">Chronological (Trip Start Date — Default)</option>
-            <option value="LOW_PROGRESS_FIRST">Low Progress First (0% → 100%)</option>
-            <option value="PUSH_COMPLETED_BOTTOM">Chronological (Push 100% Completed to Bottom)</option>
-          </select>
-        </div>
-
-        <label class="checkbox-label">
-          <input type="checkbox" id="advHideCompleted" />
-          Hide 100% completed bookings from list
-        </label>
-
-        <hr class="divider" />
-
-        <div class="form-grid-2">
+        <div class="form-grid" style="grid-template-columns: 1fr;">
+          <div class="form-group">
+            <label>Sort Bookings Order</label>
+            <select id="advSortOrder">
+              <option value="CHRONOLOGICAL">Departure Date (Earliest First)</option>
+              <option value="PROGRESS_ASC">Operations Progress (Lowest % First)</option>
+              <option value="COMPLETED_BOTTOM">Push 100% Completed to Bottom</option>
+            </select>
+          </div>
           <div class="form-group">
             <label>Trip Duration</label>
             <select id="advDurationFilter">
-              <option value="ALL">All Durations</option>
-              <option value="1_3">Short (1 – 3 Days)</option>
-              <option value="4_7">Medium (4 – 7 Days)</option>
-              <option value="8_14">Long (8 – 14 Days)</option>
+              <option value="ALL">Any Duration</option>
+              <option value="1_3">Short (1–3 Days)</option>
+              <option value="4_7">Medium (4–7 Days)</option>
+              <option value="8_14">Long (8–14 Days)</option>
               <option value="15_PLUS">Extended (15+ Days)</option>
             </select>
           </div>
-
           <div class="form-group">
-            <label>Category / Trip Type</label>
+            <label>Trip Category / Interested In</label>
             <select id="advCategoryFilter">
               <option value="ALL">All Categories</option>
             </select>
           </div>
+          <label style="display:flex; align-items:center; gap:8px; cursor:pointer; margin-top:4px;">
+            <input type="checkbox" id="advHideCompleted" />
+            <span>Hide 100% Completed Bookings</span>
+          </label>
         </div>
       </div>
       <div class="modal-footer">
         <button type="button" class="btn btn-secondary" id="btnResetAdvFilters">Clear Extra Filters</button>
-        <button type="button" class="btn btn-primary" id="btnApplyAdvFilters">Apply Filters</button>
+        <button type="button" class="btn btn-primary" id="btnApplyAdvFilters">Apply</button>
       </div>
     </div>
   </div>
 
-  <!-- MODAL: LOAD SERVICES / MASTER TRIP PLAN -->
-  <div id="loadServicesModal" class="modal hidden">
-    <div class="modal-card modal-wide">
+  <!-- MODAL: BULK ADD OPERATIONS -->
+  <div id="bulkModal" class="modal-backdrop hidden">
+    <div class="modal-card wide">
       <div class="modal-header">
         <div>
-          <h3>Load Planned Trip Services — <span id="loadServicesBookingLabel"></span></h3>
-          <span class="subtitle">Paste the itinerary/services list or upload a CSV from Sales so Operations can track &amp; book them step-by-step</span>
+          <strong>+ Add Operations</strong> · <span id="modalBookingLabel" class="subtitle"></span>
         </div>
-        <button class="btn-icon" id="closeLoadServicesModal">✕</button>
+        <button type="button" class="btn-icon" id="closeBulkModal">✕</button>
       </div>
       <div class="modal-body">
-        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
-          <div style="display:flex; gap:8px;">
-            <button type="button" class="btn btn-primary btn-sm" id="btnModeText">Paste Text / Lines</button>
-            <button type="button" class="btn btn-secondary btn-sm" id="btnModeCsv">Upload CSV File</button>
-          </div>
-          <button type="button" class="btn btn-secondary btn-sm" id="btnDownloadServicesTemplate">⬇ Download CSV Template for Sales</button>
-        </div>
-
-        <div id="modeTextBox">
-          <label class="subtitle" style="display:block; margin-bottom:6px;">
-            Format per line: <code>YYYY-MM-DD, Service Name, Optional Note</code> (or just <code>Service Name</code> — defaults to Trip Start Date)
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <label style="display:flex; align-items:center; gap:6px; font-size:12px; cursor:pointer;">
+            <input type="checkbox" id="bulkIsGroup" />
+            <span>Group Departure Operation</span>
           </label>
-          <textarea
-            id="servicesTextInput"
-            rows="7"
-            style="width:100%; padding:10px; font-family:monospace; font-size:12px; border:1px solid var(--border, #d1d5db); border-radius:6px;"
-            placeholder="2026-12-01, Arrival Transfer Airport to Hotel, Flight AA123 at 14:30&#10;2026-12-02, Full Day Sacred Valley Tour, Include lunch&#10;2026-12-03, Train Ollantaytambo to Aguas Calientes"
-          ></textarea>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnAddRow">+ Add Service Row</button>
         </div>
-
-        <div id="modeCsvBox" class="hidden">
-          <label class="subtitle" style="display:block; margin-bottom:6px;">
-            Select a <code>.csv</code> file with columns: <strong>Date, Service, Note</strong>
-          </label>
-          <input type="file" id="servicesCsvFile" accept=".csv,text/csv" style="padding:8px; border:1px dashed var(--border, #d1d5db); border-radius:6px; width:100%;" />
-        </div>
-
-        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:12px;">
-          <label class="checkbox-label">
-            <input type="checkbox" id="appendServicesChk" checked />
-            Append to existing Trip Plan (uncheck to replace current plan)
-          </label>
-          <button type="button" class="btn btn-secondary btn-sm" id="btnPreviewServices">Preview Parsed List</button>
-        </div>
-
-        <div id="servicesPreviewBox" class="table-wrapper hidden" style="margin-top:12px; max-height:220px; overflow:auto;">
+        <div style="overflow-x:auto;">
           <table>
             <thead>
               <tr>
-                <th>Date</th>
-                <th>Service</th>
-                <th>Note</th>
-              </tr>
-            </thead>
-            <tbody id="servicesPreviewTbody"></tbody>
-          </table>
-        </div>
-      </div>
-      <div class="modal-footer">
-        <button type="button" class="btn btn-secondary" id="cancelLoadServices">Cancel</button>
-        <button type="button" class="btn btn-primary" id="submitLoadServices">Save to Trip Plan</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- MODAL: CREATE OPERATIONS (GROUPED BY SUPPLIER) -->
-  <div id="bulkModal" class="modal hidden">
-    <div class="modal-card modal-wide">
-      <div class="modal-header">
-        <div>
-          <h3>Create Operations for Booking <span id="modalBookingLabel"></span></h3>
-          <span class="subtitle">Rows with the same Supplier &amp; Payment setup automatically group into a single Operation (BO) · Full passenger manifest attaches automatically</span>
-        </div>
-        <button class="btn-icon" id="closeBulkModal">✕</button>
-      </div>
-      <div class="modal-body">
-        <div class="bulk-controls">
-          <button type="button" class="btn btn-secondary" id="btnAddRow">+ Add Service Row</button>
-          <label class="checkbox-label">
-            <input type="checkbox" id="bulkIsGroup" />
-            Group Departure Operation
-          </label>
-        </div>
-        <div class="table-wrapper">
-          <table id="bulkTable">
-            <thead>
-              <tr>
                 <th>Service Date</th>
-                <th>Start Time / Schedule</th>
+                <th>Time / Nights</th>
                 <th>Supplier (Vendor)</th>
                 <th>Service (Product)</th>
-                <th>Pax</th>
+                <th>PAX</th>
                 <th>Cost pp</th>
                 <th>Payment Flow</th>
-                <th>Pay Date / Account</th>
+                <th>Pay Date &amp; Account</th>
                 <th></th>
               </tr>
             </thead>
@@ -1200,23 +723,21 @@
     </div>
   </div>
 
-  <!-- MODAL: MANAGE / PAY SINGLE OPERATION + SERVICE SCHEDULES + CONFIRMATIONS -->
-  <div id="payModal" class="modal hidden">
-    <div class="modal-card modal-wide">
+  <!-- MODAL: MANAGE / PAY OPERATION -->
+  <div id="payModal" class="modal-backdrop hidden">
+    <div class="modal-card wide">
       <div class="modal-header">
-        <div>
-          <h3>Manage Operation &amp; Service Schedules</h3>
-          <div style="display:flex; align-items:center; gap:8px; margin-top:4px; flex-wrap:wrap;">
-            <span class="subtitle mono" id="payOpName" style="font-weight:600; color:var(--primary, #1d4ed8);"></span>
-            <button type="button" class="copy-btn-mini" id="btnCopyPayRef" title="Copy Payment / Booking Reference">Copy Ref</button>
-          </div>
+        <div style="display:flex; align-items:center; gap:8px;">
+          <strong>Manage Operation:</strong>
+          <span id="payOpName" class="mono subtitle"></span>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnCopyPayRef">Copy Ref</button>
         </div>
-        <button class="btn-icon" id="closePayModal">✕</button>
+        <button type="button" class="btn-icon" id="closePayModal">✕</button>
       </div>
       <div class="modal-body">
         <input type="hidden" id="payOpId" />
 
-        <div class="form-grid-2">
+        <div class="form-grid" style="margin-bottom:14px;">
           <div class="form-group">
             <label>Reservation Status</label>
             <select id="payResStatus">
@@ -1227,75 +748,65 @@
               <option value="Cancelled">Cancelled</option>
             </select>
           </div>
-
           <div class="form-group">
-            <label>Supplier Confirmation # (Stored in OPS Hub Data)</label>
-            <input type="text" id="paySupplierConf" placeholder="e.g. CONF-884920 or bus locator..." />
+            <label>Supplier Confirmation #</label>
+            <input type="text" id="paySupplierConf" placeholder="e.g. CONF-98231" />
+          </div>
+          <div class="form-group">
+            <label>Payment Action</label>
+            <select id="payActionType">
+              <option value="NONE">No Payment Change</option>
+              <option value="SCHEDULED">Schedule Payment (Due Date)</option>
+              <option value="PAID_NOW">Register Payment Now (Send to Books)</option>
+            </select>
           </div>
         </div>
 
-        <div class="form-group">
-          <label>OPS Hub Note for this Operation (e.g. Pending: passport missing, voucher details)</label>
-          <input type="text" id="payHubOpNote" placeholder="Visible directly in the Operations table..." />
-        </div>
-
-        <div class="form-group" style="margin-top:8px;">
-          <label>Services, Schedules &amp; Per-Service Confirmation / Notes</label>
-          <div class="table-wrapper" id="opServicesEditorWrap">
-            <div class="empty-state" style="padding:12px;">Loading service lines...</div>
-          </div>
-        </div>
-
-        <div class="form-group">
-          <label>Zoho Operation General Notes (Details_of_Product)</label>
-          <textarea id="payDetailsNotes" rows="2" style="width:100%; padding:8px; font-size:12px; border:1px solid var(--border, #d1d5db); border-radius:6px;" placeholder="Meeting point, voucher notes, or supplier instructions..."></textarea>
-        </div>
-
-        <div class="form-group">
-          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
-            <label style="margin:0;">Passenger(s) Details Sent to Supplier</label>
-            <button type="button" class="btn btn-secondary btn-sm" id="btnRefreshOpManifest">↻ Refresh from Booking Passengers</button>
-          </div>
-          <textarea id="payPassengerDetails" rows="3" style="width:100%; padding:8px; font-family:monospace; font-size:11px; border:1px solid var(--border, #d1d5db); border-radius:6px;" placeholder="1. Name: ... - DOB: ... - Nationality: ..."></textarea>
-        </div>
-
-        <hr class="divider" />
-
-        <div class="form-group">
-          <label>Payment Action</label>
-          <select id="payActionType">
-            <option value="NONE">No payment change (Update status / schedules / confirmations only)</option>
-            <option value="SCHEDULED">Schedule Future Payment (Expected Payment Date)</option>
-            <option value="PAID_NOW">Register Payment Now (Send to Zoho Books)</option>
-          </select>
-        </div>
-
-        <div id="scheduledFields" class="hidden">
+        <div id="scheduledFields" class="form-grid hidden" style="padding:10px; background:#f8fafc; border-radius:6px; margin-bottom:14px;">
           <div class="form-group">
             <label>Expected Payment Date</label>
             <input type="date" id="payExpectedDate" />
           </div>
         </div>
 
-        <div id="paidNowFields" class="hidden">
-          <div class="form-grid-2">
-            <div class="form-group">
-              <label>Payment Date</label>
-              <input type="date" id="payDate" />
-            </div>
-            <div class="form-group">
-              <label>Payment Amount</label>
-              <input type="number" step="0.01" id="payAmount" />
-            </div>
+        <div id="paidNowFields" class="form-grid hidden" style="padding:10px; background:#f0fdf4; border:1px solid #bbf7d0; border-radius:6px; margin-bottom:14px;">
+          <div class="form-group">
+            <label>Payment Date</label>
+            <input type="date" id="payDate" />
           </div>
           <div class="form-group">
-            <label>Books Payment Account</label>
+            <label>Amount Paid</label>
+            <input type="number" step="0.01" id="payAmount" />
+          </div>
+          <div class="form-group">
+            <label>Payment Account / Platform</label>
             <select id="payMethod"></select>
           </div>
-          <label class="checkbox-label">
-            <input type="checkbox" id="paySendBooks" checked />
-            Sync Payment to Zoho Books (st_Payment_to_Books)
-          </label>
+          <div class="form-group" style="justify-content:flex-end;">
+            <label style="display:flex; align-items:center; gap:6px; cursor:pointer; color:var(--text);">
+              <input type="checkbox" id="paySendBooks" checked />
+              <span>Sync Payment to Zoho Books</span>
+            </label>
+          </div>
+        </div>
+
+        <div style="margin-bottom:14px;">
+          <div style="font-weight:700; font-size:12px; margin-bottom:6px;">Service Lines &amp; Schedules</div>
+          <div id="opServicesEditorWrap" style="border:1px solid var(--border); border-radius:6px; overflow-x:auto;"></div>
+        </div>
+
+        <div class="form-grid">
+          <div class="form-group">
+            <label>Operational / Supplier Notes</label>
+            <textarea id="payDetailsNotes" rows="3" placeholder="Pick-up instructions, voucher notes, internal remarks..."></textarea>
+          </div>
+          <div class="form-group">
+            <div style="display:flex; justify-content:space-between; align-items:center;">
+              <label>Passenger Manifest Sent to Supplier</label>
+              <button type="button" class="btn btn-secondary btn-sm" id="btnRefreshOpManifest" style="padding:2px 7px; font-size:10px;">↻ Sync from Booking</button>
+            </div>
+            <textarea id="payPassengerDetails" rows="3"></textarea>
+          </div>
         </div>
       </div>
       <div class="modal-footer">
@@ -1305,7 +816,120 @@
     </div>
   </div>
 
-  <div id="toast" class="toast hidden"></div>
+  <!-- MODAL: LOAD SERVICES (TRIP MASTER PLAN) -->
+  <div id="loadServicesModal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <strong>📋 Load Planned Services</strong> · <span id="loadServicesBookingLabel" class="subtitle"></span>
+        </div>
+        <button type="button" class="btn-icon" id="closeLoadServicesModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <div style="display:flex; gap:6px;">
+            <button type="button" class="btn btn-primary btn-sm" id="btnModeText">Paste Lines</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnModeCsv">Upload CSV</button>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnDownloadServicesTemplate">⬇ CSV Template</button>
+        </div>
+
+        <div id="modeTextBox">
+          <p class="subtitle" style="margin-bottom:6px;">Format per line: <code>YYYY-MM-DD, Service Name, Supplier, Est. Cost, Note</code></p>
+          <textarea id="servicesTextInput" rows="5" style="width:100%;" placeholder="2026-12-01, Arrival Transfer Airport to Hotel, DayTrip, 85, Flight AA123&#10;2026-12-02, Chichen Itza Private Tour, Mexigo Tours, 140, Bilingual guide"></textarea>
+        </div>
+
+        <div id="modeCsvBox" class="hidden">
+          <input type="file" id="servicesCsvFile" accept=".csv,.txt" />
+        </div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:10px;">
+          <label style="display:flex; align-items:center; gap:6px; font-size:12px;">
+            <input type="checkbox" id="appendServicesChk" checked />
+            <span>Append to existing planned services</span>
+          </label>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnPreviewServices">Preview Lines</button>
+        </div>
+
+        <div id="servicesPreviewBox" class="hidden" style="margin-top:12px; border:1px solid var(--border); border-radius:6px; overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Date</th>
+                <th>Service</th>
+                <th>Supplier</th>
+                <th>Est. Cost</th>
+                <th>Note</th>
+              </tr>
+            </thead>
+            <tbody id="servicesPreviewTbody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="cancelLoadServices">Cancel</button>
+        <button type="button" class="btn btn-primary" id="submitLoadServices">Save Trip Plan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: IMPORT PASSENGER MANIFEST -->
+  <div id="importManifestModal" class="modal-backdrop hidden">
+    <div class="modal-card wide">
+      <div class="modal-header">
+        <div>
+          <strong>📥 Import Passenger Manifest</strong> · <span id="importManifestBookingLabel" class="subtitle"></span>
+        </div>
+        <button type="button" class="btn-icon" id="closeImportManifestModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:10px;">
+          <div style="display:flex; gap:6px;">
+            <button type="button" class="btn btn-primary btn-sm" id="btnManifestModeText">Paste Rows</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnManifestModeCsv">Upload CSV</button>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnDownloadManifestTemplate">⬇ CSV Template</button>
+        </div>
+
+        <div id="manifestModeTextBox">
+          <p class="subtitle" style="margin-bottom:6px;">Columns: <code>Full Name, Country, DOB (YYYY-MM-DD), Passport #, Expiry, Gender, Mobile, Email, Diet, Medical</code></p>
+          <textarea id="manifestTextInput" rows="5" style="width:100%;" placeholder="John Doe, USA, 1985-04-12, P12345678, 2030-04-11, Male, +1 555 234 5678, john@email.com, Vegetarian, None"></textarea>
+        </div>
+
+        <div id="manifestModeCsvBox" class="hidden">
+          <input type="file" id="manifestCsvFile" accept=".csv,.txt" />
+        </div>
+
+        <div style="margin-top:10px; text-align:right;">
+          <button type="button" class="btn btn-secondary btn-sm" id="btnPreviewManifest">Preview Passengers</button>
+        </div>
+
+        <div id="manifestPreviewBox" class="hidden" style="margin-top:12px; border:1px solid var(--border); border-radius:6px; overflow-x:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Full Name</th>
+                <th>Country</th>
+                <th>DOB</th>
+                <th>Passport #</th>
+                <th>Expiry</th>
+                <th>Gender</th>
+                <th>Contact</th>
+                <th>Diet / Medical</th>
+              </tr>
+            </thead>
+            <tbody id="manifestPreviewTbody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="cancelImportManifest">Cancel</button>
+        <button type="button" class="btn btn-primary" id="submitImportManifest">Import Passengers</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast"></div>
   <script src="app.js"></script>
 </body>
 </html>
