@@ -1,6 +1,9 @@
-// OPS Hub v2 — Dark Navy Topbar + Bulk Bills by Booking_Number + Load Progress Button + Bamba Travel / All Coordinators / 30-Day Default
+// OPS Hub v2.1 — Unified BeDMC + Native OPS_Progress + Global Search + Advanced Filters Modal
 const CHECKLIST_FIELD_API = "OPS_Service_Checklist_Data";
 const OP_NOTES_FIELD_API = "OPS_Operations_Notes_Data";
+const PROGRESS_FIELD_API = "OPS_Progress";
+const BEDMC_PLATFORMS = ["bedmc", "bemexicodmc", "beperudmc"];
+
 const MANAGEMENT_PROFILES = ["administrator", "management"];
 const MANAGEMENT_ROLES = ["manager", "management", "ceo", "director"];
 const MANAGEMENT_EMAILS = ["allen@bambatravel.com"];
@@ -50,7 +53,13 @@ const STATE = {
   activeTab: "operations",
   booted: false,
   loadGeneration: 0,
-  initialProgressLoaded: false
+  lastArchiveSearchTerm: "",
+  advFilters: {
+    sortOrder: "CHRONOLOGICAL",
+    hideCompleted: false,
+    duration: "ALL",
+    category: "ALL"
+  }
 };
 
 const BOOKS_ACCOUNTS = [
@@ -173,10 +182,49 @@ function fmtShortDateNoYear(dateVal) {
   });
 }
 
-function sortBookingsChronologically(list) {
+function getBookingDurationDays(deal) {
+  const explicit = parseInt(deal?.Trip_Duration_Days, 10);
+  if (!isNaN(explicit) && explicit > 0) return explicit;
+  const start = parseDateSafe(deal?.Trip_Start_Date);
+  const end = parseDateSafe(deal?.Trip_End_Date);
+  if (start && end && end >= start) {
+    return Math.max(1, Math.round((end - start) / (1000 * 60 * 60 * 24)) + 1);
+  }
+  return null;
+}
+
+function getBookingEffectivePercent(deal) {
+  if (!deal) return 0;
+  const loadedOps = STATE.operationsByDeal[deal.id];
+  const checklistItems = STATE.checklistByDeal[deal.id]?.items || [];
+  if (Array.isArray(loadedOps) || checklistItems.length > 0) {
+    return computeOperationsProgress(loadedOps || [], deal.id).percent;
+  }
+  const crmVal = parseFloat(deal[PROGRESS_FIELD_API]);
+  if (!isNaN(crmVal)) {
+    return Math.max(0, Math.min(100, Math.round(crmVal)));
+  }
+  return 0;
+}
+
+function sortBookingsList(list) {
+  const mode = STATE.advFilters?.sortOrder || "CHRONOLOGICAL";
   return [...list].sort((a, b) => {
-    const da = parseDateSafe(a.Trip_Start_Date);
-    const db = parseDateSafe(b.Trip_Start_Date);
+    const fullA = STATE.dealFullRecord[a.id] || a;
+    const fullB = STATE.dealFullRecord[b.id] || b;
+    const pctA = getBookingEffectivePercent(fullA);
+    const pctB = getBookingEffectivePercent(fullB);
+
+    if (mode === "PUSH_COMPLETED_BOTTOM") {
+      const doneA = pctA >= 100 ? 1 : 0;
+      const doneB = pctB >= 100 ? 1 : 0;
+      if (doneA !== doneB) return doneA - doneB;
+    } else if (mode === "LOW_PROGRESS_FIRST") {
+      if (pctA !== pctB) return pctA - pctB;
+    }
+
+    const da = parseDateSafe(fullA.Trip_Start_Date);
+    const db = parseDateSafe(fullB.Trip_Start_Date);
     if (!da && !db) return 0;
     if (!da) return 1;
     if (!db) return -1;
@@ -199,7 +247,8 @@ function saveUserFilterPrefs(customDatesChanged = false) {
       startDateWin: $("filterStartDate")?.value || "ALL",
       hasCustomDates: customDatesChanged ? true : Boolean(existing.hasCustomDates),
       sinceDate: (customDatesChanged || existing.hasCustomDates) ? ($("filterSinceDate")?.value || "") : "",
-      toDate: (customDatesChanged || existing.hasCustomDates) ? ($("filterToDate")?.value || "") : ""
+      toDate: (customDatesChanged || existing.hasCustomDates) ? ($("filterToDate")?.value || "") : "",
+      advFilters: { ...STATE.advFilters }
     };
     localStorage.setItem(getUserFilterStorageKey(), JSON.stringify(prefs));
   } catch (e) {
@@ -237,6 +286,16 @@ function applySavedFilterPrefs(prefs) {
       $("filterToDate").value = prefs.toDate;
     }
   }
+  if (prefs.advFilters && typeof prefs.advFilters === "object") {
+    STATE.advFilters = {
+      sortOrder: prefs.advFilters.sortOrder || "CHRONOLOGICAL",
+      hideCompleted: Boolean(prefs.advFilters.hideCompleted),
+      duration: prefs.advFilters.duration || "ALL",
+      category: prefs.advFilters.category || "ALL"
+    };
+  }
+  syncAdvFilterModalUI();
+  updateAdvFilterBadge();
 }
 
 function resetAllFilters() {
@@ -246,9 +305,18 @@ function resetAllFilters() {
   } catch (e) {
     // ignore
   }
-  STATE.initialProgressLoaded = false;
   STATE.operationsByDeal = {};
   STATE.opsHydratedByDeal = {};
+  STATE.lastArchiveSearchTerm = "";
+  STATE.advFilters = {
+    sortOrder: "CHRONOLOGICAL",
+    hideCompleted: false,
+    duration: "ALL",
+    category: "ALL"
+  };
+  syncAdvFilterModalUI();
+  updateAdvFilterBadge();
+
   const defWin = getDefaultDateWindow();
   if ($("filterStage")) $("filterStage").value = "Booking Won";
   if ($("filterPlatform")) $("filterPlatform").value = "Bamba Travel";
@@ -356,10 +424,12 @@ window.syncSingleTrip = async function (e, dealId) {
   ]);
 
   autoMatchChecklistWithOperations(dealId);
+  await syncDealProgressToCrm(dealId);
+
   if (STATE.expandedBookingId === dealId) {
     renderBookingsAccordion();
   }
-  showToast("Trip data refreshed!");
+  showToast("Trip data & progress synced!");
 };
 
 window.downloadCrmAttachment = async function (e, dealId, attachmentId, fileName) {
@@ -386,6 +456,16 @@ window.downloadCrmAttachment = async function (e, dealId, attachmentId, fileName
   showToast("Opening Booking in Zoho CRM to view/download attachment...");
   window.openDealInCrm(null, dealId);
 };
+
+function matchesPlatformFilter(salesPlatform, selectedFilter) {
+  if (!selectedFilter || selectedFilter === "ALL") return true;
+  const actual = (salesPlatform || "").trim().toLowerCase();
+  const target = selectedFilter.trim().toLowerCase();
+  if (target === "bedmc") {
+    return BEDMC_PLATFORMS.some((p) => actual === p || actual.includes(p));
+  }
+  return actual === target;
+}
 
 function getPlatformBadgeHtml(platform) {
   const p = (platform || "N/A").trim();
@@ -531,6 +611,39 @@ function hydrateHubSystemFieldsFromDeal(dealRecord) {
   }
 }
 
+async function syncDealProgressToCrm(dealId, forceSave = false) {
+  if (!dealId) return;
+  const loadedOps = STATE.operationsByDeal[dealId];
+  const checklistItems = STATE.checklistByDeal[dealId]?.items || [];
+  if (!Array.isArray(loadedOps) && checklistItems.length === 0) return;
+
+  const prog = computeOperationsProgress(loadedOps || [], dealId);
+  const newPct = Math.max(0, Math.min(100, Math.round(prog.percent || 0)));
+
+  const booking = STATE.bookings.find((b) => b.id === dealId);
+  const fullRec = STATE.dealFullRecord[dealId];
+  const currentStored = parseFloat((fullRec || booking)?.[PROGRESS_FIELD_API]);
+
+  if (!forceSave && !isNaN(currentStored) && Math.round(currentStored) === newPct) {
+    return;
+  }
+
+  if (booking) booking[PROGRESS_FIELD_API] = newPct;
+  if (fullRec) fullRec[PROGRESS_FIELD_API] = newPct;
+
+  try {
+    await ZOHO.CRM.API.updateRecord({
+      Entity: "Deals",
+      APIData: {
+        id: dealId,
+        [PROGRESS_FIELD_API]: newPct
+      }
+    });
+  } catch (err) {
+    console.warn(`Could not persist ${PROGRESS_FIELD_API} for ${dealId}:`, err);
+  }
+}
+
 async function persistChecklistToCrm(dealId, items) {
   const serialized = serializeChecklistData(items);
 
@@ -546,6 +659,8 @@ async function persistChecklistToCrm(dealId, items) {
   const booking = STATE.bookings.find((b) => b.id === dealId);
   if (booking) booking[CHECKLIST_FIELD_API] = serialized;
   if (STATE.dealFullRecord[dealId]) STATE.dealFullRecord[dealId][CHECKLIST_FIELD_API] = serialized;
+
+  await syncDealProgressToCrm(dealId);
 }
 
 function parseOpMetaJson(rawStr) {
@@ -952,6 +1067,74 @@ function populatePayModalAccounts() {
   }
 }
 
+// --- ADVANCED FILTERS MODAL HELPERS ---
+function syncAdvFilterModalUI() {
+  if ($("advSortOrder")) $("advSortOrder").value = STATE.advFilters.sortOrder || "CHRONOLOGICAL";
+  if ($("advHideCompleted")) $("advHideCompleted").checked = Boolean(STATE.advFilters.hideCompleted);
+  if ($("advDurationFilter")) $("advDurationFilter").value = STATE.advFilters.duration || "ALL";
+  if ($("advCategoryFilter")) {
+    const sel = $("advCategoryFilter");
+    if ([...sel.options].some((o) => o.value === STATE.advFilters.category)) {
+      sel.value = STATE.advFilters.category;
+    } else {
+      sel.value = "ALL";
+    }
+  }
+}
+
+function updateAdvFilterBadge() {
+  let count = 0;
+  if (STATE.advFilters.sortOrder !== "CHRONOLOGICAL") count++;
+  if (STATE.advFilters.hideCompleted) count++;
+  if (STATE.advFilters.duration !== "ALL") count++;
+  if (STATE.advFilters.category !== "ALL") count++;
+
+  const btn = $("btnAdvancedFilters");
+  const badge = $("advFilterBadge");
+  if (badge) {
+    badge.textContent = String(count);
+    badge.classList.toggle("hidden", count === 0);
+  }
+  if (btn) {
+    btn.classList.toggle("has-active-filters", count > 0);
+  }
+}
+
+function buildCategoryFilterOptions() {
+  const sel = $("advCategoryFilter");
+  if (!sel) return;
+
+  const categories = new Set();
+  STATE.bookings.forEach((b) => {
+    const cat = (b.Interested_In_Services || "").trim();
+    if (cat) categories.add(cat);
+  });
+
+  const sortedCats = Array.from(categories).sort((a, b) => a.localeCompare(b));
+  const currentVal = STATE.advFilters.category || "ALL";
+
+  sel.innerHTML = `<option value="ALL">All Categories</option>` +
+    sortedCats.map((c) => `<option value="${escapeHtml(c)}">${escapeHtml(c)}</option>`).join("");
+
+  if ([...sel.options].some((o) => o.value === currentVal)) {
+    sel.value = currentVal;
+  } else {
+    sel.value = "ALL";
+    STATE.advFilters.category = "ALL";
+  }
+}
+
+function matchesDurationFilter(deal, durationKey) {
+  if (!durationKey || durationKey === "ALL") return true;
+  const days = getBookingDurationDays(deal);
+  if (days === null) return false;
+  if (durationKey === "1_3") return days >= 1 && days <= 3;
+  if (durationKey === "4_7") return days >= 4 && days <= 7;
+  if (durationKey === "8_14") return days >= 8 && days <= 14;
+  if (durationKey === "15_PLUS") return days >= 15;
+  return true;
+}
+
 let searchDebounceTimer = null;
 
 function bindEvents() {
@@ -994,16 +1177,68 @@ function bindEvents() {
   if ($("btnResetFilters")) {
     $("btnResetFilters").addEventListener("click", resetAllFilters);
   }
+  if ($("btnClearSearchScope")) {
+    $("btnClearSearchScope").addEventListener("click", () => {
+      if ($("searchInput")) $("searchInput").value = "";
+      STATE.lastArchiveSearchTerm = "";
+      applyFilters();
+    });
+  }
+
+  // Advanced Filters Modal events
+  if ($("btnAdvancedFilters")) {
+    $("btnAdvancedFilters").addEventListener("click", () => {
+      buildCategoryFilterOptions();
+      syncAdvFilterModalUI();
+      toggleModal("advFiltersModal", true);
+    });
+  }
+  if ($("closeAdvFiltersModal")) {
+    $("closeAdvFiltersModal").addEventListener("click", () => toggleModal("advFiltersModal", false));
+  }
+  if ($("btnResetAdvFilters")) {
+    $("btnResetAdvFilters").addEventListener("click", () => {
+      STATE.advFilters = {
+        sortOrder: "CHRONOLOGICAL",
+        hideCompleted: false,
+        duration: "ALL",
+        category: "ALL"
+      };
+      syncAdvFilterModalUI();
+      updateAdvFilterBadge();
+      saveUserFilterPrefs(false);
+      applyFilters();
+      toggleModal("advFiltersModal", false);
+      showToast("Extra filters cleared.");
+    });
+  }
+  if ($("btnApplyAdvFilters")) {
+    $("btnApplyAdvFilters").addEventListener("click", () => {
+      STATE.advFilters = {
+        sortOrder: $("advSortOrder")?.value || "CHRONOLOGICAL",
+        hideCompleted: Boolean($("advHideCompleted")?.checked),
+        duration: $("advDurationFilter")?.value || "ALL",
+        category: $("advCategoryFilter")?.value || "ALL"
+      };
+      updateAdvFilterBadge();
+      saveUserFilterPrefs(false);
+      applyFilters();
+      toggleModal("advFiltersModal", false);
+    });
+  }
+
+  // Global Search (independent from date range)
   if ($("searchInput")) {
     $("searchInput").addEventListener("input", () => {
       applyFilters();
       clearTimeout(searchDebounceTimer);
       searchDebounceTimer = setTimeout(async () => {
         const term = ($("searchInput")?.value || "").trim();
-        if (term.length >= 3 && STATE.filteredBookings.length === 0) {
+        if (term.length >= 2 && term.toLowerCase() !== STATE.lastArchiveSearchTerm) {
+          STATE.lastArchiveSearchTerm = term.toLowerCase();
           await searchHistoricalBookings(term);
         }
-      }, 450);
+      }, 400);
     });
   }
 
@@ -1101,7 +1336,7 @@ function buildDealsCriteria(stage, sinceDate, toDate) {
   return `(${parts.join("and")})`;
 }
 
-// --- BULK BILLS FETCH BY BOOKING_NUMBER CHUNKS (3-4 QUERIES TOTAL, NO RATE LIMITING) ---
+// --- BULK BILLS FETCH BY BOOKING_NUMBER CHUNKS + PERSIST TO OPS_Progress ---
 async function fetchBulkOperationsForProgress(generationId, isManualTrigger = false) {
   const targetBookings = STATE.filteredBookings.length ? STATE.filteredBookings : STATE.bookings;
   if (!targetBookings.length) {
@@ -1112,9 +1347,9 @@ async function fetchBulkOperationsForProgress(generationId, isManualTrigger = fa
   const btn = $("btnLoadProgress");
   if (btn) {
     btn.disabled = true;
-    btn.textContent = "Loading %...";
+    btn.textContent = "Syncing %...";
   }
-  if (isManualTrigger) showToast(`Loading progress for ${targetBookings.length} booking(s)...`);
+  if (isManualTrigger) showToast(`Syncing progress for ${targetBookings.length} booking(s)...`);
 
   const dealIdByBookingNum = {};
   const groupedByDealId = {};
@@ -1188,30 +1423,49 @@ async function fetchBulkOperationsForProgress(generationId, isManualTrigger = fa
     if (generationId !== STATE.loadGeneration) return;
 
     if (anyChunkSucceeded) {
+      const crmUpdates = [];
+
       targetBookings.forEach((b) => {
         const dealId = b.id;
-        if (STATE.expandedBookingId === dealId && STATE.opsHydratedByDeal[dealId]) {
-          return;
+        if (!(STATE.expandedBookingId === dealId && STATE.opsHydratedByDeal[dealId])) {
+          const foundOps = groupedByDealId[dealId] || [];
+          if (foundOps.length > 0 || !Array.isArray(STATE.operationsByDeal[dealId])) {
+            STATE.operationsByDeal[dealId] = foundOps;
+          }
+          autoMatchChecklistWithOperations(dealId);
         }
-        const foundOps = groupedByDealId[dealId] || [];
-        // Never wipe previously loaded operations if a fallback search returned empty while hydrated
-        if (foundOps.length > 0 || !Array.isArray(STATE.operationsByDeal[dealId])) {
-          STATE.operationsByDeal[dealId] = foundOps;
+
+        const prog = computeOperationsProgress(STATE.operationsByDeal[dealId] || [], dealId);
+        const newPct = Math.max(0, Math.min(100, Math.round(prog.percent || 0)));
+        const prevPct = parseFloat(b[PROGRESS_FIELD_API]);
+
+        b[PROGRESS_FIELD_API] = newPct;
+        if (STATE.dealFullRecord[dealId]) STATE.dealFullRecord[dealId][PROGRESS_FIELD_API] = newPct;
+
+        if (isNaN(prevPct) || Math.round(prevPct) !== newPct) {
+          crmUpdates.push({ id: dealId, [PROGRESS_FIELD_API]: newPct });
         }
-        autoMatchChecklistWithOperations(dealId);
       });
+
+      // Batch update changed OPS_Progress values back to Zoho CRM (max 100 per call)
+      for (let i = 0; i < crmUpdates.length; i += 100) {
+        const slice = crmUpdates.slice(i, i + 100);
+        ZOHO.CRM.API.updateRecord({
+          Entity: "Deals",
+          APIData: slice
+        }).catch((e) => console.warn("Batch OPS_Progress sync warning:", e));
+      }
     }
 
-    renderBookingsAccordion();
-    if (STATE.activeTab === "finance") renderFinanceOverview();
-    if (isManualTrigger) showToast("Progress updated for all visible bookings!");
+    applyFilters();
+    if (isManualTrigger) showToast("Progress recalculated & synced with CRM!");
   } catch (err) {
     console.warn("Bulk Operations progress fetch error:", err);
     if (isManualTrigger) showToast("Could not load some operation percentages.");
   } finally {
     if (btn) {
       btn.disabled = false;
-      btn.textContent = "Load Progress";
+      btn.textContent = "Sync %";
     }
   }
 }
@@ -1242,8 +1496,9 @@ async function fetchPaginatedDealsProgressive(criteriaQuery, generationId, prefe
       }
     });
 
-    STATE.bookings = sortBookingsChronologically(Array.from(map.values()));
+    STATE.bookings = Array.from(map.values());
     buildOwnerFilterOptions(page === 1 ? preferredOwnerId : null);
+    buildCategoryFilterOptions();
     applyFilters();
 
     moreRecords = Boolean(res?.info?.more_records) && batch.length > 0;
@@ -1269,9 +1524,14 @@ async function loadBookings(preferredOwnerId = null) {
       await fetchPaginatedDealsProgressive(`(Stage:equals:${stage})`, generationId, preferredOwnerId);
     }
 
-    if (generationId === STATE.loadGeneration && !STATE.initialProgressLoaded) {
-      STATE.initialProgressLoaded = true;
-      fetchBulkOperationsForProgress(generationId, false);
+    // Backfill OPS_Progress in background only for bookings that still have null/undefined OPS_Progress in CRM
+    if (generationId === STATE.loadGeneration) {
+      const missingProgress = STATE.bookings.some(
+        (b) => b[PROGRESS_FIELD_API] === null || b[PROGRESS_FIELD_API] === undefined || b[PROGRESS_FIELD_API] === ""
+      );
+      if (missingProgress) {
+        fetchBulkOperationsForProgress(generationId, false);
+      }
     }
   } catch (err) {
     console.error("Error loading Deals:", err);
@@ -1312,10 +1572,10 @@ async function searchHistoricalBookings(term) {
     });
 
     if (added > 0) {
-      STATE.bookings = sortBookingsChronologically(STATE.bookings);
       buildOwnerFilterOptions();
-      applyFilters(true);
-      showToast(`Found ${added} matching Booking(s) from CRM archive.`);
+      buildCategoryFilterOptions();
+      applyFilters();
+      showToast(`Found ${added} additional matching Booking(s) across all dates.`);
     }
   } catch (e) {
     console.warn("Historical search error:", e);
@@ -1383,23 +1643,47 @@ function matchesDateRange(dateStr, fromIso, toIso) {
   return true;
 }
 
-function applyFilters(ignoreDateRangeForArchiveSearch = false) {
+function applyFilters() {
+  const stage = $("filterStage")?.value || "Booking Won";
   const platform = $("filterPlatform")?.value || "ALL";
   const owner = $("filterOwner")?.value || "ALL";
   const startWin = $("filterStartDate")?.value || "ALL";
   const fromIso = $("filterSinceDate")?.value || "";
   const toIso = $("filterToDate")?.value || "";
-  const q = ($("searchInput")?.value || "").trim().toLowerCase();
+  const rawSearch = ($("searchInput")?.value || "").trim();
+  const q = rawSearch.toLowerCase();
+  const isSearching = q.length > 0;
 
-  STATE.filteredBookings = STATE.bookings.filter((b) => {
-    const matchPlat = platform === "ALL" || b.Sales_Platform === platform;
-    const bOwnerId = b.Owner?.id || "UNASSIGNED";
+  const scopeBanner = $("searchScopeBanner");
+  if (scopeBanner) {
+    scopeBanner.classList.toggle("hidden", !isSearching);
+  }
+
+  const matching = STATE.bookings.filter((b) => {
+    const full = STATE.dealFullRecord[b.id] || b;
+    const text = `${full.Booking_Number || ""} ${full.Deal_Name || ""} ${full.Contact_Name?.name || ""} ${full.Owner?.name || ""}`.toLowerCase();
+
+    if (isSearching) {
+      return text.includes(q);
+    }
+
+    const matchStage = !stage || (full.Stage || "").trim() === stage;
+    const matchPlat = matchesPlatformFilter(full.Sales_Platform, platform);
+    const bOwnerId = full.Owner?.id || "UNASSIGNED";
     const matchOwner = owner === "ALL" || bOwnerId === owner;
-    const matchDateWin = matchesStartDateWindow(b.Trip_Start_Date, startWin);
-    const matchRange = ignoreDateRangeForArchiveSearch ? true : matchesDateRange(b.Trip_Start_Date, fromIso, toIso);
-    const text = `${b.Booking_Number || ""} ${b.Deal_Name || ""} ${b.Contact_Name?.name || ""} ${b.Owner?.name || ""}`.toLowerCase();
-    return matchPlat && matchOwner && matchDateWin && matchRange && text.includes(q);
+    const matchDateWin = matchesStartDateWindow(full.Trip_Start_Date, startWin);
+    const matchRange = matchesDateRange(full.Trip_Start_Date, fromIso, toIso);
+
+    const matchDuration = matchesDurationFilter(full, STATE.advFilters.duration);
+    const catVal = (full.Interested_In_Services || "").trim();
+    const matchCategory = STATE.advFilters.category === "ALL" || catVal === STATE.advFilters.category;
+    const pct = getBookingEffectivePercent(full);
+    const matchHideCompleted = !STATE.advFilters.hideCompleted || pct < 100;
+
+    return matchStage && matchPlat && matchOwner && matchDateWin && matchRange && matchDuration && matchCategory && matchHideCompleted;
   });
+
+  STATE.filteredBookings = sortBookingsList(matching);
 
   renderBookingsAccordion();
   if (STATE.activeTab === "finance") renderFinanceOverview();
@@ -1438,7 +1722,7 @@ function renderBookingsAccordion() {
   if (!accordion) return;
 
   if (!STATE.filteredBookings.length) {
-    accordion.innerHTML = `<div class="empty-state">No Bookings match these filters. Adjust Trips From / To or type a Booking # in search.</div>`;
+    accordion.innerHTML = `<div class="empty-state">No Bookings match these filters. Adjust Trips From / To, check Extra Filters, or type a Booking # in search.</div>`;
     return;
   }
 
@@ -1448,6 +1732,7 @@ function renderBookingsAccordion() {
     const currentStage = (full.Operations_Stage || "").trim();
     const stageCls = getOpsStageClass(currentStage);
     const ownerName = full.Owner?.name || "Unassigned";
+    const durationDays = getBookingDurationDays(full);
 
     const stageOptionsHtml = [
       `<option value="" ${!currentStage ? "selected" : ""}>- None -</option>`,
@@ -1459,18 +1744,29 @@ function renderBookingsAccordion() {
     const loadedOps = STATE.operationsByDeal[b.id];
     const checklistItems = STATE.checklistByDeal[b.id]?.items || [];
     const isOpsResolved = Array.isArray(loadedOps) || checklistItems.length > 0;
-    const progressHtml = isOpsResolved
-      ? (() => {
-          const prog = computeOperationsProgress(loadedOps || [], b.id);
-          const badgeCls = prog.percent === 100
-            ? "badge-ok"
-            : (prog.percent > 0 ? "badge-info" : (prog.totalServices === 0 ? "badge-danger" : "badge-warn"));
-          return `
-            <span class="badge ${badgeCls}">${prog.percent}% (${prog.bookedServices}/${prog.totalServices} booked)</span>
-            <span class="subtitle" style="font-size:11px; white-space:nowrap;">${prog.confirmedServices}/${prog.totalServices} conf · ${prog.paidServices}/${prog.totalServices} paid</span>
-          `;
-        })()
-      : `<span class="subtitle" style="font-size:11px;">Click "Load Progress"</span>`;
+    const storedPctRaw = full[PROGRESS_FIELD_API];
+    const hasStoredPct = storedPctRaw !== null && storedPctRaw !== undefined && storedPctRaw !== "" && !isNaN(parseFloat(storedPctRaw));
+
+    let progressHtml = "";
+    if (isOpsResolved) {
+      const prog = computeOperationsProgress(loadedOps || [], b.id);
+      const badgeCls = prog.percent === 100
+        ? "badge-ok"
+        : (prog.percent > 0 ? "badge-info" : (prog.totalServices === 0 ? "badge-danger" : "badge-warn"));
+      progressHtml = `
+        <span class="badge ${badgeCls}">${prog.percent}% (${prog.bookedServices}/${prog.totalServices} booked)</span>
+        <span class="subtitle" style="font-size:11px; white-space:nowrap;">${prog.confirmedServices}/${prog.totalServices} conf · ${prog.paidServices}/${prog.totalServices} paid</span>
+      `;
+    } else if (hasStoredPct) {
+      const pct = Math.max(0, Math.min(100, Math.round(parseFloat(storedPctRaw))));
+      const badgeCls = pct === 100 ? "badge-ok" : (pct > 0 ? "badge-info" : "badge-warn");
+      progressHtml = `
+        <span class="badge ${badgeCls}">${pct}% OPS Progress</span>
+        <span class="subtitle" style="font-size:11px; white-space:nowrap;">Expand for service breakdown</span>
+      `;
+    } else {
+      progressHtml = `<span class="badge badge-warn">0% OPS Progress</span>`;
+    }
 
     return `
       <div class="accordion-item ${isExpanded ? "expanded" : ""}" id="acc_${b.id}">
@@ -1489,7 +1785,7 @@ function renderBookingsAccordion() {
 
           <div class="acc-dates-col">
             <span><strong>Start:</strong> ${escapeHtml(fmtDateDisplay(full.Trip_Start_Date, "No date"))}</span>
-            <span class="subtitle">End: ${escapeHtml(fmtDateDisplay(full.Trip_End_Date, "-"))} (${full.Trip_Duration_Days || "?"}d)</span>
+            <span class="subtitle">End: ${escapeHtml(fmtDateDisplay(full.Trip_End_Date, "-"))} (${durationDays || "?"}d)</span>
           </div>
 
           <div class="acc-status-col">
@@ -1540,6 +1836,7 @@ window.toggleBookingAccordion = async function (dealId) {
   ]);
 
   autoMatchChecklistWithOperations(dealId);
+  await syncDealProgressToCrm(dealId);
 
   if (STATE.expandedBookingId === dealId) {
     renderBookingsAccordion();
@@ -2111,11 +2408,12 @@ async function submitLoadedServicesChecklist() {
 
   try {
     showToast("Saving Trip Master Plan...");
-    await persistChecklistToCrm(dealId, merged);
+    STATE.checklistByDeal[dealId] = { items: merged };
     autoMatchChecklistWithOperations(dealId);
+    await persistChecklistToCrm(dealId, STATE.checklistByDeal[dealId].items);
 
     toggleModal("loadServicesModal", false);
-    renderBookingsAccordion();
+    applyFilters();
     showToast(`Added ${newItems.length} service(s) to Trip Plan!`);
   } catch (err) {
     console.error("Error saving service checklist:", err);
@@ -2198,6 +2496,7 @@ window.markChecklistItemCovered = async function (e, dealId, itemId) {
 
   try {
     await persistChecklistToCrm(dealId, entry.items);
+    applyFilters();
     showToast(`Marked "${item.service}" as covered.`);
   } catch (err) {
     console.error("Error marking checklist item covered:", err);
@@ -2220,6 +2519,7 @@ window.removeChecklistItem = async function (e, dealId, itemId) {
 
   try {
     await persistChecklistToCrm(dealId, updated);
+    applyFilters();
     showToast("Service removed from Trip Plan.");
   } catch (err) {
     console.error("Error removing checklist item:", err);
@@ -2840,6 +3140,7 @@ function renderFinanceOverview() {
 
 window.loadFinanceRowOps = async function (dealId) {
   await fetchOperationsForDeal(dealId);
+  await syncDealProgressToCrm(dealId);
   renderFinanceOverview();
 };
 
@@ -3209,11 +3510,13 @@ async function submitBulkOperations() {
       });
       await persistChecklistToCrm(b.id, STATE.checklistByDeal[b.id].items);
       STATE.pendingChecklistItemIds = [];
+    } else {
+      await syncDealProgressToCrm(b.id);
     }
     delete STATE.selectedPlanItemsByDeal[b.id];
 
     toggleModal("bulkModal", false);
-    renderBookingsAccordion();
+    applyFilters();
     showToast(`${recordsToInsert.length} operation(s) created with full passenger manifest!`);
   } catch (err) {
     console.error("Error inserting into Bills:", err);
@@ -3445,8 +3748,10 @@ async function submitOperationUpdate() {
 
     delete STATE.opFullRecord[opId];
     STATE.editingOpRecord = null;
+    await syncDealProgressToCrm(dealId);
+
     toggleModal("payModal", false);
-    renderBookingsAccordion();
+    applyFilters();
     showToast("Operation & confirmations saved!");
   } catch (err) {
     console.error("Error updating Bill / OPS Hub meta:", err);
