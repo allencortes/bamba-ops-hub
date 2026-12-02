@@ -1155,18 +1155,21 @@ function bindEvents() {
     $("filterPlatform").addEventListener("change", () => {
       saveUserFilterPrefs(false);
       applyFilters();
+      fetchBulkOperationsForProgress(STATE.loadGeneration, false);
     });
   }
   if ($("filterOwner")) {
     $("filterOwner").addEventListener("change", () => {
       saveUserFilterPrefs(false);
       applyFilters();
+      fetchBulkOperationsForProgress(STATE.loadGeneration, false);
     });
   }
   if ($("filterStartDate")) {
     $("filterStartDate").addEventListener("change", () => {
       saveUserFilterPrefs(false);
       applyFilters();
+      fetchBulkOperationsForProgress(STATE.loadGeneration, false);
     });
   }
   if ($("btnLoadProgress")) {
@@ -1336,7 +1339,7 @@ function buildDealsCriteria(stage, sinceDate, toDate) {
   return `(${parts.join("and")})`;
 }
 
-// --- BULK BILLS FETCH BY BOOKING_NUMBER CHUNKS + PERSIST TO OPS_Progress ---
+// --- AUTOMATIC BACKGROUND PROGRESS QUEUE (CONCURRENT BATCHES OF 4) ---
 async function fetchBulkOperationsForProgress(generationId, isManualTrigger = false) {
   const targetBookings = STATE.filteredBookings.length ? STATE.filteredBookings : STATE.bookings;
   if (!targetBookings.length) {
@@ -1344,126 +1347,97 @@ async function fetchBulkOperationsForProgress(generationId, isManualTrigger = fa
     return;
   }
 
+  const queue = isManualTrigger
+    ? [...targetBookings]
+    : targetBookings.filter((b) => {
+        if (STATE.opsHydratedByDeal[b.id]) return false;
+        const stored = b[PROGRESS_FIELD_API];
+        return stored === null || stored === undefined || stored === "" || isNaN(parseFloat(stored));
+      });
+
+  if (!queue.length) {
+    if (isManualTrigger) showToast("All visible bookings are already up to date!");
+    return;
+  }
+
   const btn = $("btnLoadProgress");
   if (btn) {
     btn.disabled = true;
-    btn.textContent = "Syncing %...";
+    btn.textContent = `Syncing (0/${queue.length})...`;
   }
-  if (isManualTrigger) showToast(`Syncing progress for ${targetBookings.length} booking(s)...`);
+  if (isManualTrigger) showToast(`Calculating progress for ${queue.length} booking(s)...`);
 
-  const dealIdByBookingNum = {};
-  const groupedByDealId = {};
-  const bookingNumbers = [];
-
-  targetBookings.forEach((b) => {
-    groupedByDealId[b.id] = [];
-    const bkNum = String(b.Booking_Number || "").trim();
-    if (bkNum) {
-      dealIdByBookingNum[bkNum] = b.id;
-      bookingNumbers.push(bkNum);
-    }
-  });
-
-  const uniqueBkNums = [...new Set(bookingNumbers)];
-  const chunkSize = 20;
-  const chunks = [];
-  for (let i = 0; i < uniqueBkNums.length; i += chunkSize) {
-    chunks.push(uniqueBkNums.slice(i, i + chunkSize));
-  }
-
-  let anyChunkSucceeded = false;
+  const batchSize = 4;
+  let processedCount = 0;
+  const pendingCrmUpdates = [];
 
   try {
-    for (const chunk of chunks) {
+    for (let i = 0; i < queue.length; i += batchSize) {
       if (generationId !== STATE.loadGeneration) return;
 
-      const orQuery = chunk.length === 1
-        ? `(Booking_Number:equals:${chunk[0]})`
-        : `(${chunk.map((num) => `(Booking_Number:equals:${num})`).join("or")})`;
+      const batch = queue.slice(i, i + batchSize);
 
-      let page = 1;
-      let moreRecords = true;
-
-      while (moreRecords && page <= 5) {
-        if (generationId !== STATE.loadGeneration) return;
-
-        try {
-          const res = await ZOHO.CRM.API.searchRecord({
-            Entity: "Bills",
-            Type: "criteria",
-            Query: orQuery,
-            page,
-            per_page: 200
-          });
-
-          anyChunkSucceeded = true;
-          const batch = Array.isArray(res?.data) ? res.data : [];
-          batch.forEach((op) => {
-            const byParentId = op?.Booking_Name?.id && groupedByDealId[op.Booking_Name.id] ? op.Booking_Name.id : null;
-            const opBkNum = String(op?.Booking_Number || "").trim();
-            const byBkNum = opBkNum && dealIdByBookingNum[opBkNum] ? dealIdByBookingNum[opBkNum] : null;
-            const resolvedDealId = byParentId || byBkNum;
-
-            if (resolvedDealId && groupedByDealId[resolvedDealId]) {
-              if (!groupedByDealId[resolvedDealId].some((existing) => existing.id === op.id)) {
-                groupedByDealId[resolvedDealId].push(op);
-              }
+      await Promise.all(
+        batch.map(async (b) => {
+          const dealId = b.id;
+          try {
+            if (!STATE.opsHydratedByDeal[dealId] || isManualTrigger) {
+              const relRes = await ZOHO.CRM.API.getRelatedRecords({
+                Entity: "Deals",
+                RecordID: dealId,
+                RelatedList: "Operations"
+              });
+              const opsList = Array.isArray(relRes?.data) ? relRes.data : [];
+              STATE.operationsByDeal[dealId] = opsList;
+              STATE.opsHydratedByDeal[dealId] = true;
+              autoMatchChecklistWithOperations(dealId);
             }
-          });
 
-          moreRecords = Boolean(res?.info?.more_records) && batch.length > 0;
-          page++;
-        } catch (chunkErr) {
-          console.warn("Bills chunk search warning:", chunkErr);
-          moreRecords = false;
-        }
+            const prog = computeOperationsProgress(STATE.operationsByDeal[dealId] || [], dealId);
+            const newPct = Math.max(0, Math.min(100, Math.round(prog.percent || 0)));
+            const prevPct = parseFloat(b[PROGRESS_FIELD_API]);
+
+            b[PROGRESS_FIELD_API] = newPct;
+            if (STATE.dealFullRecord[dealId]) STATE.dealFullRecord[dealId][PROGRESS_FIELD_API] = newPct;
+
+            if (isNaN(prevPct) || Math.round(prevPct) !== newPct) {
+              pendingCrmUpdates.push({ id: dealId, [PROGRESS_FIELD_API]: newPct });
+            }
+          } catch (err) {
+            console.warn(`Background progress fetch skipped for ${dealId}:`, err);
+          }
+        })
+      );
+
+      processedCount += batch.length;
+      if (btn && generationId === STATE.loadGeneration) {
+        btn.textContent = `Syncing (${processedCount}/${queue.length})...`;
+      }
+
+      if (generationId === STATE.loadGeneration) {
+        applyFilters();
+      }
+
+      if (i + batchSize < queue.length) {
+        await new Promise((resolve) => setTimeout(resolve, 250));
       }
     }
 
-    if (generationId !== STATE.loadGeneration) return;
-
-    if (anyChunkSucceeded) {
-      const crmUpdates = [];
-
-      targetBookings.forEach((b) => {
-        const dealId = b.id;
-        if (!(STATE.expandedBookingId === dealId && STATE.opsHydratedByDeal[dealId])) {
-          const foundOps = groupedByDealId[dealId] || [];
-          if (foundOps.length > 0 || !Array.isArray(STATE.operationsByDeal[dealId])) {
-            STATE.operationsByDeal[dealId] = foundOps;
-          }
-          autoMatchChecklistWithOperations(dealId);
-        }
-
-        const prog = computeOperationsProgress(STATE.operationsByDeal[dealId] || [], dealId);
-        const newPct = Math.max(0, Math.min(100, Math.round(prog.percent || 0)));
-        const prevPct = parseFloat(b[PROGRESS_FIELD_API]);
-
-        b[PROGRESS_FIELD_API] = newPct;
-        if (STATE.dealFullRecord[dealId]) STATE.dealFullRecord[dealId][PROGRESS_FIELD_API] = newPct;
-
-        if (isNaN(prevPct) || Math.round(prevPct) !== newPct) {
-          crmUpdates.push({ id: dealId, [PROGRESS_FIELD_API]: newPct });
-        }
-      });
-
-      // Batch update changed OPS_Progress values back to Zoho CRM (max 100 per call)
-      for (let i = 0; i < crmUpdates.length; i += 100) {
-        const slice = crmUpdates.slice(i, i + 100);
+    if (generationId === STATE.loadGeneration && pendingCrmUpdates.length > 0) {
+      for (let i = 0; i < pendingCrmUpdates.length; i += 100) {
+        const slice = pendingCrmUpdates.slice(i, i + 100);
         ZOHO.CRM.API.updateRecord({
           Entity: "Deals",
           APIData: slice
-        }).catch((e) => console.warn("Batch OPS_Progress sync warning:", e));
+        }).catch((e) => console.warn("Batch OPS_Progress save warning:", e));
       }
     }
 
-    applyFilters();
-    if (isManualTrigger) showToast("Progress recalculated & synced with CRM!");
-  } catch (err) {
-    console.warn("Bulk Operations progress fetch error:", err);
-    if (isManualTrigger) showToast("Could not load some operation percentages.");
+    if (isManualTrigger && generationId === STATE.loadGeneration) {
+      showToast("All booking percentages synced!");
+    }
   } finally {
-    if (btn) {
+    if (btn && generationId === STATE.loadGeneration) {
       btn.disabled = false;
       btn.textContent = "Sync %";
     }
@@ -1524,14 +1498,12 @@ async function loadBookings(preferredOwnerId = null) {
       await fetchPaginatedDealsProgressive(`(Stage:equals:${stage})`, generationId, preferredOwnerId);
     }
 
-    // Backfill OPS_Progress in background only for bookings that still have null/undefined OPS_Progress in CRM
     if (generationId === STATE.loadGeneration) {
-      const missingProgress = STATE.bookings.some(
-        (b) => b[PROGRESS_FIELD_API] === null || b[PROGRESS_FIELD_API] === undefined || b[PROGRESS_FIELD_API] === ""
-      );
-      if (missingProgress) {
-        fetchBulkOperationsForProgress(generationId, false);
-      }
+      setTimeout(() => {
+        if (generationId === STATE.loadGeneration) {
+          fetchBulkOperationsForProgress(generationId, false);
+        }
+      }, 300);
     }
   } catch (err) {
     console.error("Error loading Deals:", err);
@@ -1575,6 +1547,7 @@ async function searchHistoricalBookings(term) {
       buildOwnerFilterOptions();
       buildCategoryFilterOptions();
       applyFilters();
+      fetchBulkOperationsForProgress(STATE.loadGeneration, false);
       showToast(`Found ${added} additional matching Booking(s) across all dates.`);
     }
   } catch (e) {
@@ -1765,7 +1738,7 @@ function renderBookingsAccordion() {
         <span class="subtitle" style="font-size:11px; white-space:nowrap;">Expand for service breakdown</span>
       `;
     } else {
-      progressHtml = `<span class="badge badge-warn">0% OPS Progress</span>`;
+      progressHtml = `<span class="badge badge-warn">Calculating %...</span>`;
     }
 
     return `
@@ -1828,7 +1801,7 @@ window.toggleBookingAccordion = async function (dealId) {
   const needsFullOpsLoad = !STATE.opsHydratedByDeal[dealId];
 
   await Promise.all([
-    needsFullOpsLoad ? fetchOperationsForDeal(dealId) : Promise.resolve(),
+    needsFullOpsLoad ? fetchOperationsForDeal(dealId) : hydrateOperationsSubforms(STATE.operationsByDeal[dealId] || []),
     !STATE.passengersByDeal[dealId] ? fetchPassengersForDeal(dealId) : Promise.resolve(),
     !STATE.notesByDeal[dealId] ? fetchNotesForDeal(dealId) : Promise.resolve(),
     !STATE.attachmentsByDeal[dealId] ? fetchAttachmentsForDeal(dealId) : Promise.resolve(),
