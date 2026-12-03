@@ -45,7 +45,10 @@
       <input type="date" id="filterSinceDate" title="Trips From" />
       <input type="date" id="filterToDate" title="Trips To" />
 
-      <input type="text" id="searchInput" class="search-compact" placeholder="🔍 Search #ID, pax, trip..." title="Search Booking / Passenger in OPS Hub" />
+      <div class="search-input-wrap">
+            <input type="text" id="searchInput" class="search-compact" placeholder="🔍 Search #ID, pax, trip..." title="Search Booking / Passenger in OPS Hub" />
+            <button type="button" id="btnClearSearch" class="search-clear-btn hidden" title="Clear search">✕</button>
+          </div>
 
       <button type="button" id="btnLoadProgress" class="btn-progress-navy" title="Recalculate % progress for all visible bookings">Load Progress</button>
       <button type="button" id="btnResetFilters" class="btn-reset-navy" title="Reset to Bamba Travel · All Coordinators · Next 30 days">Reset</button>
