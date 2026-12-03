@@ -185,6 +185,38 @@ function sortBookingsChronologically(list) {
   });
 }
 
+function getQuickWindowDateRange(windowKey) {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  if (windowKey === "NEXT_7") {
+    const end = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 7);
+    return { fromIso: toIsoDateInput(today), toIso: toIsoDateInput(end) };
+  }
+  if (windowKey === "NEXT_14") {
+    const end = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 14);
+    return { fromIso: toIsoDateInput(today), toIso: toIsoDateInput(end) };
+  }
+  if (windowKey === "THIS_MONTH") {
+    const start = new Date(today.getFullYear(), today.getMonth(), 1);
+    const end = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+    return { fromIso: toIsoDateInput(start), toIso: toIsoDateInput(end) };
+  }
+  if (windowKey === "NEXT_MONTH") {
+    const start = new Date(today.getFullYear(), today.getMonth() + 1, 1);
+    const end = new Date(today.getFullYear(), today.getMonth() + 2, 0);
+    return { fromIso: toIsoDateInput(start), toIso: toIsoDateInput(end) };
+  }
+  return null;
+}
+
+function syncDateFilterInputsVisibility() {
+  const winVal = $("filterStartDate")?.value || "ALL";
+  const isCustom = winVal === "ALL";
+  $("filterSinceDate")?.classList.toggle("hidden", !isCustom);
+  $("filterToDate")?.classList.toggle("hidden", !isCustom);
+}
+
 // --- PER-USER FILTER PREFERENCES (localStorage) ---
 function getUserFilterStorageKey() {
   const uid = STATE.currentUser?.id || STATE.currentUser?.email || "default";
@@ -194,13 +226,15 @@ function getUserFilterStorageKey() {
 function saveUserFilterPrefs(customDatesChanged = false) {
   try {
     const existing = loadUserFilterPrefs() || {};
+    const winVal = $("filterStartDate")?.value || "ALL";
+    const isCustom = winVal === "ALL";
     const prefs = {
       platform: $("filterPlatform")?.value || "Bamba Travel",
       owner: $("filterOwner")?.value || "ALL",
-      startDateWin: $("filterStartDate")?.value || "ALL",
-      hasCustomDates: customDatesChanged ? true : Boolean(existing.hasCustomDates),
-      sinceDate: (customDatesChanged || existing.hasCustomDates) ? ($("filterSinceDate")?.value || "") : "",
-      toDate: (customDatesChanged || existing.hasCustomDates) ? ($("filterToDate")?.value || "") : ""
+      startDateWin: winVal,
+      hasCustomDates: isCustom ? (customDatesChanged ? true : Boolean(existing.hasCustomDates)) : false,
+      sinceDate: isCustom && (customDatesChanged || existing.hasCustomDates) ? ($("filterSinceDate")?.value || "") : "",
+      toDate: isCustom && (customDatesChanged || existing.hasCustomDates) ? ($("filterToDate")?.value || "") : ""
     };
     localStorage.setItem(getUserFilterStorageKey(), JSON.stringify(prefs));
   } catch (e) {
@@ -230,7 +264,7 @@ function applySavedFilterPrefs(prefs) {
       $("filterStartDate").value = prefs.startDateWin;
     }
   }
-  if (prefs.hasCustomDates) {
+  if (prefs.hasCustomDates && ($("filterStartDate")?.value || "ALL") === "ALL") {
     if ($("filterSinceDate") && prefs.sinceDate) {
       $("filterSinceDate").value = prefs.sinceDate;
     }
@@ -259,6 +293,7 @@ function resetAllFilters() {
   if ($("filterToDate")) $("filterToDate").value = defWin.toIso;
   if ($("searchInput")) $("searchInput").value = "";
   if ($("btnClearSearch")) $("btnClearSearch").classList.add("hidden");
+  syncDateFilterInputsVisibility();
   loadBookings("ALL");
   showToast("Reset to Bamba Travel · All Coordinators · Next 30 days.");
 }
@@ -689,6 +724,7 @@ async function initApp() {
 
   const savedPrefs = loadUserFilterPrefs();
   applySavedFilterPrefs(savedPrefs);
+  syncDateFilterInputsVisibility();
   restoreCachedCatalogs();
 
   populatePayModalAccounts();
@@ -751,10 +787,11 @@ function bindEvents() {
       applyFilters();
     });
   }
-  if ($("filterStartDate")) {
+if ($("filterStartDate")) {
     $("filterStartDate").addEventListener("change", () => {
+      syncDateFilterInputsVisibility();
       saveUserFilterPrefs(false);
-      applyFilters();
+      loadBookings();
     });
   }
   if ($("btnLoadProgress")) {
