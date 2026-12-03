@@ -101,14 +101,11 @@ async function ensureCatalogsLoaded() {
 function getOperationServiceLines(op) {
   if (!op) return [];
   const hydrated = STATE.opFullRecord[op.id] || op;
-  const subform =
-    hydrated.Ordered_Items ||
-    hydrated.Product_Details ||
-    hydrated.Line_Items ||
-    hydrated.Items ||
-    [];
+  const subform = Array.isArray(hydrated.Product_Details)
+    ? hydrated.Product_Details
+    : (Array.isArray(hydrated.Ordered_Items) ? hydrated.Ordered_Items : []);
 
-  if (Array.isArray(subform) && subform.length > 0) {
+  if (subform.length > 0) {
     return subform.map((row, idx) => {
       const prodObj = row.Product_Name || row.Product || {};
       const rawTitle =
@@ -117,14 +114,14 @@ function getOperationServiceLines(op) {
         row.Description ||
         "Service";
       const dateIso = toIsoDateInput(
-        row.Service_Date || row.Start_Date || row.Date || hydrated.Service_Date || hydrated.Due_Date
+        row.Trip_Start_Date || row.Service_Date || row.Start_Date || hydrated.Bill_Date || op.Bill_Date
       );
       const timeVal = (row.Start_Time || row.Schedule || row.Time || "").trim();
-      const paxVal = parseInt(row.Quantity || row.Pax || row.No_of_Pax, 10) || 0;
+      const paxVal = parseInt(row.Qty ?? row.Quantity ?? row.Pax ?? row.No_of_Pax, 10) || 0;
       const lineTotal = parseFloat(row.Total || row.Net_Total || row.List_Price) || 0;
 
       return {
-        key: row.id || `line_${idx}`,
+        key: row.id || `idx_${idx}`,
         date: dateIso,
         time: timeVal,
         name: sanitizeServiceTitle(rawTitle),
@@ -134,12 +131,12 @@ function getOperationServiceLines(op) {
     });
   }
 
-  const parsed = parseCleanProductDetails(hydrated.Details_of_Product || op.Details_of_Product);
-  const fallbackDate = toIsoDateInput(hydrated.Service_Date || hydrated.Due_Date || op.Service_Date || op.Due_Date);
+  const parsed = parseCleanProductDetails(hydrated.Product_Deatails || op.Product_Deatails);
+  const fallbackDate = toIsoDateInput(hydrated.Bill_Date || op.Bill_Date);
 
   if (parsed.items.length > 0) {
     return parsed.items.map((it, idx) => ({
-      key: `line_${idx}`,
+      key: `idx_${idx}`,
       date: fallbackDate,
       time: "",
       name: it.name,
@@ -150,10 +147,10 @@ function getOperationServiceLines(op) {
 
   return [
     {
-      key: "line_0",
+      key: "idx_0",
       date: fallbackDate,
       time: "",
-      name: sanitizeServiceTitle(hydrated.Subject || op.Subject || "Operation Service"),
+      name: sanitizeServiceTitle(hydrated.Name || op.Name || "Operation Service"),
       pax: 0,
       total: parseFloat(hydrated.Grand_Total || op.Grand_Total) || 0
     }
@@ -162,85 +159,130 @@ function getOperationServiceLines(op) {
 
 function getOperationPrimaryDate(op) {
   if (!op) return null;
-  const lines = getOperationServiceLines(op);
-  for (const line of lines) {
-    const dt = parseDateSafe(line.date);
-    if (dt) return dt;
+  const fullOp = STATE.opFullRecord[op.id] || op;
+  const subLines = Array.isArray(fullOp.Product_Details) ? fullOp.Product_Details : [];
+  if (subLines.length > 0) {
+    const validDates = subLines
+      .map((r) => parseDateSafe(r.Trip_Start_Date))
+      .filter(Boolean)
+      .sort((a, b) => a.getTime() - b.getTime());
+    if (validDates.length > 0) return validDates[0];
   }
-  return parseDateSafe(op.Service_Date || op.Due_Date || op.Bill_Date);
+  return parseDateSafe(fullOp.Bill_Date || op.Bill_Date);
 }
 
 function getOperationDateColumnHtml(op) {
-  const lines = getOperationServiceLines(op);
-  const uniqueDates = [...new Set(lines.map((l) => l.date).filter(Boolean))].sort();
-  let dateLabel = "No date";
+  const fullOp = STATE.opFullRecord[op.id] || op;
+  const subLines = Array.isArray(fullOp.Product_Details) ? fullOp.Product_Details : [];
+  const boLabel = fullOp.Name || op.Name || "Syncing...";
 
-  if (uniqueDates.length === 1) {
-    dateLabel = fmtDateDisplay(uniqueDates[0], "No date");
-  } else if (uniqueDates.length > 1) {
-    dateLabel = `${fmtShortDateNoYear(uniqueDates[0])} – ${fmtDateDisplay(uniqueDates[uniqueDates.length - 1])}`;
-  } else {
-    dateLabel = fmtDateDisplay(op.Service_Date || op.Due_Date, "No date");
+  if (subLines.length > 1) {
+    const validDates = subLines
+      .map((r) => parseDateSafe(r.Trip_Start_Date))
+      .filter(Boolean)
+      .sort((a, b) => a.getTime() - b.getTime());
+
+    if (validDates.length >= 2) {
+      const first = validDates[0];
+      const last = validDates[validDates.length - 1];
+      if (first.getTime() !== last.getTime()) {
+        const rangeLabel = `${fmtShortDateNoYear(first)} – ${fmtDateDisplay(last)}`;
+        return `
+          <div><strong>${escapeHtml(rangeLabel)}</strong></div>
+          <div class="mono subtitle" style="font-size:11px;">
+            <span class="copy-inline" onclick="copyText(event, '${escapeJsAttr(boLabel)}', 'Operation ID')">${escapeHtml(boLabel)}</span>
+          </div>
+        `;
+      }
+    }
   }
 
-  const opNum = op.Bill_Number || op.Subject || op.id?.slice(-6) || "OP";
+  const primaryDate = subLines[0]?.Trip_Start_Date || fullOp.Bill_Date || op.Bill_Date;
   return `
-    <div><strong>${escapeHtml(dateLabel)}</strong></div>
+    <div><strong>${escapeHtml(fmtDateDisplay(primaryDate, "-"))}</strong></div>
     <div class="mono subtitle" style="font-size:11px;">
-      <span class="copy-inline" onclick="copyText(event, '${escapeJsAttr(opNum)}', 'Operation Ref')">${escapeHtml(opNum)}</span>
+      <span class="copy-inline" onclick="copyText(event, '${escapeJsAttr(boLabel)}', 'Operation ID')">${escapeHtml(boLabel)}</span>
     </div>
   `;
 }
 
 function renderOperationServicesCell(dealId, op) {
-  const lines = getOperationServiceLines(op);
-  const meta = getOpMeta(dealId, op.id);
-  const lineMetaMap = meta.lines || {};
+  const opMeta = getOpMeta(dealId, op.id);
+  const fullOp = STATE.opFullRecord[op.id];
 
-  const linesHtml = lines
-    .map((line, idx) => {
-      const lMeta = lineMetaMap[line.key] || lineMetaMap[`line_${idx}`] || {};
-      const dateTag = line.date && lines.length > 1 ? `<span class="subtitle" style="font-size:11px;">[${escapeHtml(fmtShortDateNoYear(line.date))}]</span>` : "";
-      const timeTag = line.time
-        ? `<span class="time-pill">🕒 ${escapeHtml(line.time)}</span>`
-        : `<span class="time-pill pending">🕒 Time TBD</span>`;
-      const paxTag = line.pax > 0 ? `<span class="subtitle">(${line.pax} PAX)</span>` : "";
-      const lineConfTag = lMeta.conf
-        ? `<span class="badge badge-ok" style="padding:1px 6px; font-size:10px;">Conf: ${escapeHtml(lMeta.conf)}</span>`
+  const metaBadgesHtml = (opMeta.conf || opMeta.note)
+    ? `<div style="display:flex; flex-wrap:wrap; gap:6px; align-items:center; margin-top:5px;">
+        ${opMeta.conf ? `<span class="badge badge-ok copy-inline" onclick="copyText(event, '${escapeJsAttr(opMeta.conf)}', 'Confirmation #')" title="Click to copy confirmation #">🔖 Conf: <strong>${escapeHtml(opMeta.conf)}</strong></span>` : ""}
+        ${opMeta.note ? `<span class="badge badge-warn">🗒️ ${escapeHtml(opMeta.note)}</span>` : ""}
+      </div>`
+    : "";
+
+  if (fullOp && Array.isArray(fullOp.Product_Details) && fullOp.Product_Details.length > 0) {
+    const isMultiLine = fullOp.Product_Details.length > 1;
+    const linesHtml = fullOp.Product_Details.map((row, idx) => {
+      const prodName = sanitizeServiceTitle(row.Product_Name?.name || row.Product_Name || "Service");
+      const startDt = isMultiLine && row.Trip_Start_Date ? fmtDateDisplay(row.Trip_Start_Date) : "";
+      const startTime = (row.Start_Time || "").trim();
+      const qty = row.Qty ? `${row.Qty} PAX` : "";
+      const timeBadge = startTime
+        ? `<span class="time-pill">🕒 ${escapeHtml(startTime)}</span>`
+        : `<span class="time-pill pending">Time TBD</span>`;
+
+      const lineKey = row.id || `idx_${idx}`;
+      const lineMeta = opMeta.lines?.[lineKey] || {};
+      const lineConfBadge = lineMeta.conf
+        ? `<span class="badge badge-ok copy-inline" style="font-size:10px;" onclick="copyText(event, '${escapeJsAttr(lineMeta.conf)}', 'Service Conf #')">🔖 ${escapeHtml(lineMeta.conf)}</span>`
         : "";
-      const lineNoteTag = lMeta.note
-        ? `<div class="product-clean-sub" style="margin-left:4px;">↳ ${escapeHtml(lMeta.note)}</div>`
+      const lineNoteBadge = lineMeta.note
+        ? `<span class="subtitle" style="font-size:11px;">(${escapeHtml(lineMeta.note)})</span>`
         : "";
 
       return `
-        <div>
-          <div class="service-line-item">
-            ${dateTag}
-            ${timeTag}
-            <span class="product-clean-title">${escapeHtml(line.name)}</span>
-            ${paxTag}
-            ${lineConfTag}
-          </div>
-          ${lineNoteTag}
+        <div class="service-line-item">
+          ${startDt ? `<span class="badge">${escapeHtml(startDt)}</span>` : ""}
+          <strong>${escapeHtml(prodName)}</strong>
+          ${timeBadge}
+          ${qty ? `<span class="subtitle">(${escapeHtml(qty)})</span>` : ""}
+          ${lineConfBadge}
+          ${lineNoteBadge}
         </div>
       `;
-    })
-    .join("");
+    }).join("");
 
-  const opConfBadge = meta.conf
-    ? `<span class="badge badge-info" style="margin-top:4px;">Ref / Conf #: ${escapeHtml(meta.conf)}</span>`
-    : "";
-  const opNoteBlock = meta.note
-    ? `<div class="product-clean-sub" style="color:#92400e; font-weight:600; margin-top:4px;">📌 ${escapeHtml(meta.note)}</div>`
+    const notesHtml = fullOp.Details_of_Product
+      ? `<div class="product-clean-sub" style="margin-top:4px;">📝 ${escapeHtml(fullOp.Details_of_Product)}</div>`
+      : "";
+
+    return `<div class="service-line-list">${linesHtml}</div>${metaBadgesHtml}${notesHtml}`;
+  }
+
+  const cleanProd = parseCleanProductDetails(op.Product_Deatails);
+  const itemsHtml = cleanProd.items.length
+    ? `<div class="service-line-list">
+        ${cleanProd.items.map((it) => `
+          <div class="service-line-item">
+            <strong>${escapeHtml(it.name)}</strong>
+            ${it.pax ? `<span class="subtitle">(${escapeHtml(it.pax)})</span>` : ""}
+          </div>
+        `).join("")}
+      </div>`
+    : `<div class="product-clean-title">${escapeHtml(cleanProd.title)}</div>`;
+
+  const notesHtml = op.Details_of_Product
+    ? `<div class="product-clean-sub" style="margin-top:4px;">📝 ${escapeHtml(op.Details_of_Product)}</div>`
     : "";
 
-  return `
-    <div class="service-line-list">
-      ${linesHtml}
-    </div>
-    ${opConfBadge}
-    ${opNoteBlock}
-  `;
+  return `${itemsHtml}${metaBadgesHtml}${notesHtml}`;
+}
+
+function buildOperationReferenceString(deal, op) {
+  if (op?.Xero_Bill_Name && String(op.Xero_Bill_Name).trim()) {
+    return String(op.Xero_Bill_Name).trim();
+  }
+  const clientName = deal?.Contact_Name?.name || deal?.Deal_Name || "Client";
+  const boNum = op?.Name || "BO-NEW";
+  const bkNum = deal?.Booking_Number || "";
+  return [clientName, boNum, bkNum].filter(Boolean).join(" | ");
 }
 
 // --- CHECKLIST AUTO-MATCH & PROGRESS CALCULATION ---
@@ -330,7 +372,6 @@ function computeOperationsProgress(opsList, dealId) {
   let percent = 0;
 
   if (totalServices > 0) {
-    // Weighted completion across service lifecycle: Booked (50%), Confirmed (30%), Paid (20%)
     const weightedPoints = bookedServices * 0.5 + confirmedServices * 0.3 + paidServices * 0.2;
     percent = Math.min(100, Math.round((weightedPoints / totalServices) * 100));
   }
@@ -369,7 +410,10 @@ window.openBulkModal = async function (dealId, prefillRows = null) {
   }
   toggleModal("bulkModal", true);
 
-  await ensureCatalogsLoaded();
+  await Promise.all([
+    ensureCatalogsLoaded(),
+    !STATE.passengersByDeal[dealId] ? fetchPassengersForDeal(dealId) : Promise.resolve()
+  ]);
 
   if (tbody) tbody.innerHTML = "";
   const defaultDate = toIsoDateInput(b.Trip_Start_Date);
@@ -581,44 +625,35 @@ async function submitBulkOperations() {
     const first = rows[0];
     const sortedDates = rows.map((r) => r.date).filter(Boolean).sort();
     const earliestDate = sortedDates[0] || toIsoDateInput(b.Trip_Start_Date) || null;
-    const grandTotal = Number(rows.reduce((sum, r) => sum + r.lineTotal, 0).toFixed(2));
+    const maxPax = rows.reduce((m, r) => Math.max(m, r.pax), 1);
 
-    const summaryLines = rows.map((r) => {
-      const datePrefix = r.date ? `[${r.date}${r.time ? " " + r.time : ""}] ` : (r.time ? `[${r.time}] ` : "");
-      return `${datePrefix}${r.serviceName} (${r.pax} PAX)`;
-    });
-
-    const orderedItemsPayload = rows.map((r) => {
+    const productDetailsPayload = rows.map((r) => {
       const itemObj = {
-        Description: r.time ? `${r.serviceName} (${r.time})` : r.serviceName,
-        Quantity: r.pax,
-        List_Price: r.costPp,
-        Total: r.lineTotal
+        Trip_Start_Date: r.date || earliestDate,
+        Qty: r.pax,
+        List_Price: r.costPp
       };
       if (r.productId) itemObj.Product_Name = r.productId;
-      if (r.date) itemObj.Service_Date = r.date;
       if (r.time) itemObj.Start_Time = r.time;
       return itemObj;
     });
 
-    let paymentStatus = "Awaiting Payment";
-    if (first.payFlow === "SCHEDULED") paymentStatus = "Programmed Payment";
-    if (first.payFlow === "PAID_NOW") paymentStatus = "Paid";
+    const grandTotal = Number(rows.reduce((sum, r) => sum + r.lineTotal, 0).toFixed(2));
 
     const billPayload = {
-      Subject: `${bkNum ? "#" + bkNum + " - " : ""}${first.vendorName}`,
       Booking_Name: dealId,
       Booking_Number: bkNum || null,
+      Sales_Platform: b.Sales_Platform || "Bamba Travel",
       Supplier_Vendor_Name: first.vendorId,
+      Bill_Date: earliestDate,
       Bill_Status: "Supplier Confirmation Awaited",
-      Payment_Status: paymentStatus,
-      Service_Date: earliestDate,
-      Due_Date: earliestDate,
-      Grand_Total: grandTotal,
-      Details_of_Product: summaryLines.join("\n"),
+      Payment_Status: "Awaiting Payment",
+      Group_Departure_Operation: isGroupDeparture,
+      Number_of_Passengers: maxPax,
       Passenger_Details: manifestText,
-      Group_Departure: isGroupDeparture,
-      Ordered_Items: orderedItemsPayload
+      Accommodation_Pick_up_Point: b.Accommodation_Pick_up_Point || "",
+      Flight_Details: b.Flight_Details || "",
+      Product_Details: productDetailsPayload
     };
 
     if (first.payFlow === "SCHEDULED" && first.payDate) {
@@ -626,9 +661,10 @@ async function submitBulkOperations() {
     }
 
     if (first.payFlow === "PAID_NOW") {
-      billPayload.Payment_Date = first.payDate || toIsoDateInput(new Date());
-      billPayload.Paid_Amount = grandTotal;
-      billPayload.Payment_Account = first.payAccount;
+      billPayload.st_Payment_Date = first.payDate || toIsoDateInput(new Date());
+      billPayload.st_Payment_Amount = grandTotal;
+      billPayload.st_Payment_platform = first.payAccount;
+      if (STATE.currentUser?.id) billPayload.Payment_By = STATE.currentUser.id;
       billPayload.st_Payment_to_Books = true;
     }
 
@@ -649,7 +685,6 @@ async function submitBulkOperations() {
       Trigger: ["workflow"]
     });
 
-    // Mark any selected Trip Plan checklist items as completed
     if (Array.isArray(STATE.pendingChecklistItemIds) && STATE.pendingChecklistItemIds.length > 0) {
       const entry = STATE.checklistByDeal[dealId];
       if (entry && Array.isArray(entry.items)) {
@@ -686,6 +721,7 @@ async function submitBulkOperations() {
 // --- MANAGE / PAY SINGLE OPERATION MODAL ---
 window.openPayModal = async function (dealId, opId) {
   STATE.expandedBookingId = dealId;
+  const deal = STATE.dealFullRecord[dealId] || STATE.bookings.find((item) => item.id === dealId);
   const ops = STATE.operationsByDeal[dealId] || [];
   const baseOp = ops.find((o) => o.id === opId);
   if (!baseOp) return;
@@ -705,12 +741,10 @@ window.openPayModal = async function (dealId, opId) {
   STATE.editingOpRecord = op;
 
   const meta = getOpMeta(dealId, opId);
-  const b = STATE.dealFullRecord[dealId] || STATE.bookings.find((item) => item.id === dealId);
 
   if ($("payOpId")) $("payOpId").value = opId;
   if ($("payOpName")) {
-    const booksRef = op.Bill_Number || op.Books_Bill_Number || op.Books_Bill_ID || op.id || "";
-    $("payOpName").textContent = booksRef;
+    $("payOpName").textContent = buildOperationReferenceString(deal, op);
   }
 
   if ($("payResStatus")) {
@@ -740,8 +774,8 @@ window.openPayModal = async function (dealId, opId) {
     } else {
       const rowsHtml = lines
         .map((line, idx) => {
-          const lKey = line.key || `line_${idx}`;
-          const lMeta = lineMetaMap[lKey] || lineMetaMap[`line_${idx}`] || {};
+          const lKey = line.key || `idx_${idx}`;
+          const lMeta = lineMetaMap[lKey] || lineMetaMap[`idx_${idx}`] || {};
           return `
             <tr class="op-service-edit-row" data-line-key="${escapeHtml(lKey)}" data-idx="${idx}">
               <td><strong>${escapeHtml(line.name)}</strong></td>
@@ -785,16 +819,16 @@ window.openPayModal = async function (dealId, opId) {
   $("paidNowFields")?.classList.add("hidden");
 
   if ($("payExpectedDate")) {
-    $("payExpectedDate").value = toIsoDateInput(op.Expected_Payment_Date || op.Service_Date || op.Due_Date);
+    $("payExpectedDate").value = toIsoDateInput(op.Expected_Payment_Date || op.Bill_Date);
   }
   if ($("payDate")) {
-    $("payDate").value = toIsoDateInput(op.Payment_Date) || toIsoDateInput(new Date());
+    $("payDate").value = toIsoDateInput(op.st_Payment_Date) || toIsoDateInput(new Date());
   }
   if ($("payAmount")) {
     $("payAmount").value = parseFloat(op.Grand_Total) || 0;
   }
-  if ($("payMethod") && op.Payment_Account) {
-    $("payMethod").value = op.Payment_Account;
+  if ($("payMethod") && op.st_Payment_platform) {
+    $("payMethod").value = op.st_Payment_platform;
   }
   if ($("paySendBooks")) {
     $("paySendBooks").checked = true;
@@ -818,7 +852,7 @@ async function submitOperationUpdate() {
 
   const lineRows = [...document.querySelectorAll("#opServicesEditorWrap .op-service-edit-row")];
   const updatedLinesMeta = {};
-  const existingSubform = Array.isArray(op.Ordered_Items) ? [...op.Ordered_Items] : null;
+  const existingSubform = Array.isArray(op.Product_Details) ? [...op.Product_Details] : null;
   const collectedDates = [];
 
   lineRows.forEach((tr) => {
@@ -836,8 +870,16 @@ async function submitOperationUpdate() {
     }
 
     if (existingSubform && existingSubform[idx]) {
-      if (dateVal) existingSubform[idx].Service_Date = dateVal;
-      existingSubform[idx].Start_Time = timeVal || null;
+      const origLine = existingSubform[idx];
+      const cleanedLine = {};
+      if (origLine.id) cleanedLine.id = origLine.id;
+      const prodId = origLine.Product_Name?.id || origLine.Product_Name;
+      if (prodId) cleanedLine.Product_Name = prodId;
+      cleanedLine.Trip_Start_Date = dateVal || origLine.Trip_Start_Date || null;
+      cleanedLine.Start_Time = timeVal || "";
+      if (origLine.Qty !== undefined) cleanedLine.Qty = origLine.Qty;
+      if (origLine.List_Price !== undefined) cleanedLine.List_Price = origLine.List_Price;
+      existingSubform[idx] = cleanedLine;
     }
   });
 
@@ -850,11 +892,11 @@ async function submitOperationUpdate() {
 
   if (collectedDates.length > 0) {
     collectedDates.sort();
-    billUpdatePayload.Service_Date = collectedDates[0];
+    billUpdatePayload.Bill_Date = collectedDates[0];
   }
 
   if (existingSubform && existingSubform.length > 0) {
-    billUpdatePayload.Ordered_Items = existingSubform;
+    billUpdatePayload.Product_Details = existingSubform;
   }
 
   if (payAction === "SCHEDULED") {
@@ -871,11 +913,23 @@ async function submitOperationUpdate() {
     const pAccount = $("payMethod")?.value || "";
     const syncBooks = Boolean($("paySendBooks")?.checked);
 
-    billUpdatePayload.Payment_Status = "Paid";
-    billUpdatePayload.Payment_Date = pDate;
-    billUpdatePayload.Paid_Amount = pAmount;
-    billUpdatePayload.Payment_Account = pAccount;
-    billUpdatePayload.st_Payment_to_Books = syncBooks;
+    if (!op?.st_Payment_to_Books) {
+      billUpdatePayload.st_Payment_Date = pDate;
+      billUpdatePayload.st_Payment_Amount = pAmount;
+      billUpdatePayload.st_Payment_platform = pAccount;
+      if (STATE.currentUser?.id) billUpdatePayload.Payment_By = STATE.currentUser.id;
+      billUpdatePayload.st_Payment_to_Books = syncBooks;
+    } else if (!op?.nd_Payment_to_Books) {
+      billUpdatePayload.nd_Payment_Date = pDate;
+      billUpdatePayload.nd_Payment_Amount = pAmount;
+      billUpdatePayload.nd_Payment_By = pAccount;
+      billUpdatePayload.nd_Payment_to_Books = syncBooks;
+    } else {
+      billUpdatePayload.rd_Payment_Date = pDate;
+      billUpdatePayload.rd_Payment_Amount = pAmount;
+      billUpdatePayload.rd_Payment_By = pAccount;
+      billUpdatePayload.rd_Payment_to_Books = syncBooks;
+    }
   }
 
   const submitBtn = $("submitPay");
