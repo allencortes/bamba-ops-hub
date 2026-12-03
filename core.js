@@ -1,0 +1,852 @@
+// OPS Hub v2.1 — core.js: Constants, State, Utilities, Persistence Helpers & Bootloader
+const CHECKLIST_FIELD_API = "OPS_Service_Checklist_Data";
+const OP_NOTES_FIELD_API = "OPS_Operations_Notes_Data";
+const MANAGEMENT_PROFILES = ["administrator", "management"];
+const MANAGEMENT_ROLES = ["manager", "management", "ceo", "director"];
+const MANAGEMENT_EMAILS = ["allen@bambatravel.com"];
+const CATALOG_CACHE_KEY = "ops_hub_catalogs_v1";
+const CATALOG_TTL_MS = 12 * 60 * 60 * 1000;
+const USERS_SESSION_KEY = "ops_hub_active_users_v1";
+const USERS_TTL_MS = 2 * 60 * 60 * 1000;
+
+const OPERATIONS_STAGES = [
+  "Nothing is booked",
+  "Working on trip bookings",
+  "Booked all services",
+  "Working on Booking Confirmation",
+  "Booking Confirmation Sent - Missing Details",
+  "Booking Confirmation Sent"
+];
+
+const STATE = {
+  bookings: [],
+  filteredBookings: [],
+  expandedBookingId: null,
+  editingDealId: null,
+  passengerFormDealId: null,
+  editingPassengerKey: null,
+  loadServicesDealId: null,
+  loadServicesMode: "TEXT",
+  parsedPreviewServices: [],
+  pendingChecklistItemIds: [],
+  selectedPlanItemsByDeal: {},
+  editingOpRecord: null,
+  operationsByDeal: {},
+  opsHydratedByDeal: {},
+  opFullRecord: {},
+  passengersByDeal: {},
+  notesByDeal: {},
+  checklistByDeal: {},
+  opMetaByDeal: {},
+  attachmentsByDeal: {},
+  dealFullRecord: {},
+  openSubDrawers: {},
+  crmUsers: [],
+  vendors: [],
+  products: [],
+  catalogsLoaded: false,
+  catalogsLoadingPromise: null,
+  currentUser: null,
+  activeTab: "operations",
+  booted: false,
+  loadGeneration: 0,
+  initialProgressLoaded: false,
+  hasRenderedFirstPaint: false
+};
+
+const BOOKS_ACCOUNTS = [
+  "Brex Card Account",
+  "Mercury Credit",
+  "Wise Bamba Travel Inc",
+  "USD PayPal Bamba Travel Inc",
+  "EUR account",
+  "GBP account",
+  "Zoho Payments Clearing",
+  "Cash"
+];
+
+function $(id) {
+  return document.getElementById(id);
+}
+
+function setSdkStatusDot(state, tooltip) {
+  const statusEl = $("sdkStatus");
+  if (!statusEl) return;
+  statusEl.className = `status-dot ${state === "ok" ? "dot-ok" : (state === "danger" ? "dot-danger" : "dot-warn")}`;
+  statusEl.title = tooltip;
+}
+
+function showToast(msg, ms = 3000) {
+  const toast = $("toast");
+  if (!toast) return;
+  toast.textContent = msg;
+  toast.classList.remove("hidden");
+  setTimeout(() => toast.classList.add("hidden"), ms);
+}
+
+window.copyText = function (e, text, label = "Text") {
+  if (e) e.stopPropagation();
+  if (!text || text === "N/A" || text === "-") return;
+  navigator.clipboard.writeText(String(text));
+  showToast(`Copied ${label}: ${text}`);
+};
+
+function fmtMoney(val) {
+  const num = parseFloat(val) || 0;
+  return "$" + num.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+function parseDateSafe(dateVal) {
+  if (!dateVal) return null;
+  const str = String(dateVal).trim();
+  if (!str) return null;
+
+  const isoMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (isoMatch) {
+    const y = parseInt(isoMatch[1], 10);
+    const m = parseInt(isoMatch[2], 10) - 1;
+    const d = parseInt(isoMatch[3], 10);
+    const dt = new Date(y, m, d);
+    return isNaN(dt.getTime()) ? null : dt;
+  }
+
+  const slashMatch = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
+  if (slashMatch) {
+    const p1 = parseInt(slashMatch[1], 10);
+    const p2 = parseInt(slashMatch[2], 10);
+    const y = parseInt(slashMatch[3], 10);
+    const m = (p1 > 12 ? p2 : p1) - 1;
+    const d = p1 > 12 ? p1 : p2;
+    const dt = new Date(y, m, d);
+    return isNaN(dt.getTime()) ? null : dt;
+  }
+
+  const parsed = new Date(str);
+  if (isNaN(parsed.getTime())) return null;
+  return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
+}
+
+function toIsoDateInput(dateVal) {
+  const dt = parseDateSafe(dateVal);
+  if (!dt) return "";
+  const y = dt.getFullYear();
+  const m = String(dt.getMonth() + 1).padStart(2, "0");
+  const d = String(dt.getDate()).padStart(2, "0");
+  return `${y}-${m}-${d}`;
+}
+
+function fmtDateSlashDmy(dateVal) {
+  const dt = parseDateSafe(dateVal);
+  if (!dt) return "n/a";
+  const d = String(dt.getDate()).padStart(2, "0");
+  const m = String(dt.getMonth() + 1).padStart(2, "0");
+  const y = dt.getFullYear();
+  return `${d}/${m}/${y}`;
+}
+
+function getDefaultDateWindow() {
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const fromDt = new Date(today.getFullYear(), today.getMonth(), today.getDate());
+  const toDt = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 30);
+  return {
+    fromIso: toIsoDateInput(fromDt),
+    toIso: toIsoDateInput(toDt)
+  };
+}
+
+function fmtDateDisplay(dateVal, fallback = "-") {
+  const dt = parseDateSafe(dateVal);
+  if (!dt) return fallback;
+  return dt.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric",
+    year: "numeric"
+  });
+}
+
+function fmtShortDateNoYear(dateVal) {
+  const dt = parseDateSafe(dateVal);
+  if (!dt) return "";
+  return dt.toLocaleDateString("en-US", {
+    month: "short",
+    day: "numeric"
+  });
+}
+
+function sortBookingsChronologically(list) {
+  return [...list].sort((a, b) => {
+    const da = parseDateSafe(a.Trip_Start_Date);
+    const db = parseDateSafe(b.Trip_Start_Date);
+    if (!da && !db) return 0;
+    if (!da) return 1;
+    if (!db) return -1;
+    return da.getTime() - db.getTime();
+  });
+}
+
+// --- PER-USER FILTER PREFERENCES (localStorage) ---
+function getUserFilterStorageKey() {
+  const uid = STATE.currentUser?.id || STATE.currentUser?.email || "default";
+  return `ops_hub_filters_${uid}`;
+}
+
+function saveUserFilterPrefs(customDatesChanged = false) {
+  try {
+    const existing = loadUserFilterPrefs() || {};
+    const prefs = {
+      platform: $("filterPlatform")?.value || "Bamba Travel",
+      owner: $("filterOwner")?.value || "ALL",
+      startDateWin: $("filterStartDate")?.value || "ALL",
+      hasCustomDates: customDatesChanged ? true : Boolean(existing.hasCustomDates),
+      sinceDate: (customDatesChanged || existing.hasCustomDates) ? ($("filterSinceDate")?.value || "") : "",
+      toDate: (customDatesChanged || existing.hasCustomDates) ? ($("filterToDate")?.value || "") : ""
+    };
+    localStorage.setItem(getUserFilterStorageKey(), JSON.stringify(prefs));
+  } catch (e) {
+    console.warn("Could not save filter prefs:", e);
+  }
+}
+
+function loadUserFilterPrefs() {
+  try {
+    const raw = localStorage.getItem(getUserFilterStorageKey());
+    if (!raw) return null;
+    return JSON.parse(raw);
+  } catch (e) {
+    return null;
+  }
+}
+
+function applySavedFilterPrefs(prefs) {
+  if (!prefs) return;
+  if ($("filterPlatform") && prefs.platform) {
+    if ([...$("filterPlatform").options].some((o) => o.value === prefs.platform)) {
+      $("filterPlatform").value = prefs.platform;
+    }
+  }
+  if ($("filterStartDate") && prefs.startDateWin) {
+    if ([...$("filterStartDate").options].some((o) => o.value === prefs.startDateWin)) {
+      $("filterStartDate").value = prefs.startDateWin;
+    }
+  }
+  if (prefs.hasCustomDates) {
+    if ($("filterSinceDate") && prefs.sinceDate) {
+      $("filterSinceDate").value = prefs.sinceDate;
+    }
+    if ($("filterToDate") && prefs.toDate) {
+      $("filterToDate").value = prefs.toDate;
+    }
+  }
+}
+
+function resetAllFilters() {
+  try {
+    localStorage.removeItem(getUserFilterStorageKey());
+    sessionStorage.removeItem(USERS_SESSION_KEY);
+  } catch (e) {
+    // ignore
+  }
+  STATE.initialProgressLoaded = false;
+  STATE.operationsByDeal = {};
+  STATE.opsHydratedByDeal = {};
+  const defWin = getDefaultDateWindow();
+  if ($("filterStage")) $("filterStage").value = "Booking Won";
+  if ($("filterPlatform")) $("filterPlatform").value = "Bamba Travel";
+  if ($("filterOwner")) $("filterOwner").value = "ALL";
+  if ($("filterStartDate")) $("filterStartDate").value = "ALL";
+  if ($("filterSinceDate")) $("filterSinceDate").value = defWin.fromIso;
+  if ($("filterToDate")) $("filterToDate").value = defWin.toIso;
+  if ($("searchInput")) $("searchInput").value = "";
+  loadBookings("ALL");
+  showToast("Reset to Bamba Travel · All Coordinators · Next 30 days.");
+}
+
+function canManageOwner() {
+  const user = STATE.currentUser;
+  if (!user) return false;
+
+  const email = (user.email || user.email_id || "").trim().toLowerCase();
+  if (email && MANAGEMENT_EMAILS.includes(email)) return true;
+
+  const profileName = (user.profile?.name || "").trim().toLowerCase();
+  if (profileName && MANAGEMENT_PROFILES.some((p) => profileName.includes(p))) return true;
+
+  const roleName = (user.role?.name || "").trim().toLowerCase();
+  if (roleName && MANAGEMENT_ROLES.some((r) => roleName.includes(r))) return true;
+
+  return false;
+}
+
+function escapeHtml(str) {
+  return String(str || "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;");
+}
+
+function escapeJsAttr(str) {
+  return String(str || "")
+    .replace(/\/g, "\\")
+    .replace(/'/g, "\'")
+    .replace(/"/g, "&quot;")
+    .replace(/?
+/g, " ");
+}
+
+function sanitizeServiceTitle(rawName) {
+  if (!rawName) return "Service";
+  return String(rawName)
+    .replace(/\s*\|\s*[a-f0-9]{15,}\s*$/i, "")
+    .replace(/\s*\|\s*-\s*$/g, "")
+    .replace(/\s*\|\s*null\s*$/gi, "")
+    .replace(/\s{2,}/g, " ")
+    .trim() || "Service";
+}
+
+function sanitizeNoteHtml(rawHtml) {
+  if (!rawHtml) return "";
+  try {
+    const doc = new DOMParser().parseFromString(String(rawHtml), "text/html");
+    doc.querySelectorAll("script, style, iframe, object, embed").forEach((el) => el.remove());
+
+    doc.body.querySelectorAll("*").forEach((el) => {
+      const href = el.tagName === "A" ? el.getAttribute("href") : null;
+      [...el.attributes].forEach((attr) => el.removeAttribute(attr.name));
+      if (href && /^(https?:|mailto:|tel:)/i.test(href.trim())) {
+        el.setAttribute("href", href.trim());
+        el.setAttribute("target", "_blank");
+        el.setAttribute("rel", "noopener noreferrer");
+      }
+    });
+
+    return doc.body.innerHTML.trim();
+  } catch (e) {
+    return escapeHtml(rawHtml);
+  }
+}
+
+window.openDealInCrm = function (e, dealId) {
+  if (e) e.stopPropagation();
+  const url = `https://crm.zoho.com/crm/tab/Potentials/${dealId}`;
+  window.open(url, "_blank", "noopener,noreferrer");
+};
+
+window.syncSingleTrip = async function (e, dealId) {
+  if (e) e.stopPropagation();
+  if (!dealId) return;
+
+  showToast("Syncing trip with Zoho CRM...");
+  delete STATE.operationsByDeal[dealId];
+  delete STATE.opsHydratedByDeal[dealId];
+  delete STATE.passengersByDeal[dealId];
+  delete STATE.notesByDeal[dealId];
+  delete STATE.attachmentsByDeal[dealId];
+  delete STATE.dealFullRecord[dealId];
+  delete STATE.checklistByDeal[dealId];
+  delete STATE.opMetaByDeal[dealId];
+
+  renderBookingsAccordion();
+
+  await Promise.all([
+    fetchOperationsForDeal(dealId),
+    fetchPassengersForDeal(dealId),
+    fetchNotesForDeal(dealId),
+    fetchAttachmentsForDeal(dealId),
+    fetchFullDealRecord(dealId)
+  ]);
+
+  autoMatchChecklistWithOperations(dealId);
+  if (STATE.expandedBookingId === dealId) {
+    renderBookingsAccordion();
+  }
+  showToast("Trip data refreshed!");
+};
+
+window.downloadCrmAttachment = async function (e, dealId, attachmentId, fileName) {
+  if (e) e.stopPropagation();
+  try {
+    if (window.ZOHO && ZOHO.CRM && ZOHO.CRM.API && typeof ZOHO.CRM.API.getFile === "function") {
+      showToast(`Downloading ${fileName || "attachment"}...`);
+      const fileRes = await ZOHO.CRM.API.getFile({ id: attachmentId });
+      if (fileRes instanceof Blob) {
+        const blobUrl = URL.createObjectURL(fileRes);
+        const a = document.createElement("a");
+        a.href = blobUrl;
+        a.download = fileName || "attachment";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+        return;
+      }
+    }
+  } catch (err) {
+    console.warn("Direct file download fallback to CRM tab:", err);
+  }
+  showToast("Opening Booking in Zoho CRM to view/download attachment...");
+  window.openDealInCrm(null, dealId);
+};
+
+function getPlatformBadgeHtml(platform) {
+  const p = (platform || "N/A").trim();
+  const lower = p.toLowerCase();
+  let cls = "plat-other";
+  if (lower.includes("bamba")) cls = "plat-bamba";
+  else if (lower.includes("bedmc") || lower.includes("dmc")) cls = "plat-bedmc";
+  else if (lower.includes("baboo")) cls = "plat-baboo";
+  return `<span class="plat-badge ${cls}">${escapeHtml(p)}</span>`;
+}
+
+function getOpsStageClass(stage) {
+  const s = (stage || "").trim();
+  if (!s || s === "Nothing is booked") return "stage-danger";
+  if (s === "Booking Confirmation Sent") return "stage-ok";
+  if (s === "Booked all services" || s === "Working on Booking Confirmation") return "stage-info";
+  return "stage-warn";
+}
+
+function parseCleanProductDetails(rawText) {
+  if (!rawText) return { title: "No service details", meta: "", items: [] };
+
+  const lines = String(rawText)
+    .split(/?
+/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  const cleanedItems = [];
+  lines.forEach((line) => {
+    let clean = line.replace(/^\[[^\]]*\]\s*/, "");
+    let paxInfo = "";
+    const paxMatch = clean.match(/\|\s*[a-f0-9]{15,}:\s*(\d+\s*PAX)/i);
+    if (paxMatch) {
+      paxInfo = paxMatch[1].toUpperCase();
+    }
+    clean = clean.replace(/\s*\|\s*[a-f0-9]{15,}:.*$/i, "");
+    clean = clean.replace(/null/gi, "").replace(/\s{2,}/g, " ").trim();
+
+    const parts = clean
+      .split(/\s+•\s+/)
+      .map((p) => sanitizeServiceTitle(p))
+      .filter(Boolean);
+
+    if (parts.length > 1) {
+      parts.forEach((part) => cleanedItems.push({ name: part, pax: paxInfo }));
+    } else {
+      cleanedItems.push({ name: sanitizeServiceTitle(clean || "Service"), pax: paxInfo });
+    }
+  });
+
+  const titles = cleanedItems.map((i) => i.name).join(" • ");
+  const paxList = [...new Set(cleanedItems.map((i) => i.pax).filter(Boolean))].join(", ");
+  return { title: titles, meta: paxList, items: cleanedItems };
+}
+
+// --- SUPPLIER EMAIL PASSENGER MANIFEST FORMATTER ---
+function buildSupplierPassengerDetailsText(dealId) {
+  const paxList = STATE.passengersByDeal[dealId] || [];
+  const full = STATE.dealFullRecord[dealId] || STATE.bookings.find((b) => b.id === dealId);
+
+  if (Array.isArray(paxList) && paxList.length > 0) {
+    return paxList.map((p, idx) => {
+      const name = (p.Name || "n/a").trim();
+      const dob = p.Date_of_Birth ? fmtDateSlashDmy(p.Date_of_Birth) : "n/a";
+      const nationality = (p.Country || "n/a").trim();
+      const passport = (p.Passport_Number || "n/a").trim();
+      const diet = (p.Dietary_Requirements || "n/a").trim();
+      const phone = (p.Passenger_Phone || "n/a").trim();
+      const mobile = (p.Passenger_Mobile || "n/a").trim();
+      return `${idx + 1}. Name: ${name} - DOB: ${dob} - Nationality: ${nationality} - Passport No: ${passport} - Dietary Requirements: ${diet} - Phone: ${phone} - Mobile: ${mobile}`;
+    }).join("
+");
+  }
+
+  const leadName = (full?.Contact_Name?.name || "n/a").trim();
+  const leadPhone = (full?.Phone || "n/a").trim();
+  return `1. Name: ${leadName} - DOB: n/a - Nationality: n/a - Passport No: n/a - Dietary Requirements: n/a - Phone: ${leadPhone} - Mobile: ${leadPhone}`;
+}
+
+// --- DEDICATED OPS HUB SYSTEM DATA FIELDS ON DEALS ---
+function serializeChecklistData(items) {
+  if (!Array.isArray(items) || !items.length) return "";
+  return items.map((item) => {
+    const mark = item.done ? "[x]" : "[ ]";
+    const datePart = item.date ? `${item.date} | ` : "";
+    const notePart = item.note ? ` — Note: ${item.note}` : "";
+    return `${mark} ${datePart}${item.service}${notePart}`;
+  }).join("
+");
+}
+
+function parseChecklistContent(rawContent) {
+  if (!rawContent) return [];
+  const lines = String(rawContent)
+    .split(/?
+/)
+    .map((l) => l.trim())
+    .filter((l) => /^\[(x| )\]/i.test(l));
+
+  return lines.map((line, idx) => {
+    const done = /^\[x\]/i.test(line);
+    let rest = line.replace(/^\[(x| )\]\s*/i, "").trim();
+
+    let note = "";
+    const noteMatch = rest.match(/\s+—\s+Note:\s*(.+)$/i);
+    if (noteMatch) {
+      note = noteMatch[1].trim();
+      rest = rest.slice(0, noteMatch.index).trim();
+    }
+
+    let date = "";
+    let service = rest;
+    const pipeIdx = rest.indexOf("|");
+    if (pipeIdx > -1) {
+      const possibleDate = rest.slice(0, pipeIdx).trim();
+      if (parseDateSafe(possibleDate)) {
+        date = toIsoDateInput(possibleDate);
+        service = rest.slice(pipeIdx + 1).trim();
+      }
+    }
+
+    return {
+      id: `chk_${Date.now()}_${idx}_${Math.floor(Math.random() * 1000)}`,
+      date,
+      service: service || "Service",
+      note,
+      done
+    };
+  });
+}
+
+function hydrateHubSystemFieldsFromDeal(dealRecord) {
+  if (!dealRecord || !dealRecord.id) return;
+  const dealId = dealRecord.id;
+
+  if (Object.prototype.hasOwnProperty.call(dealRecord, CHECKLIST_FIELD_API)) {
+    const rawChecklist = dealRecord[CHECKLIST_FIELD_API] || "";
+    STATE.checklistByDeal[dealId] = {
+      items: parseChecklistContent(rawChecklist)
+    };
+  }
+
+  if (Object.prototype.hasOwnProperty.call(dealRecord, OP_NOTES_FIELD_API)) {
+    const rawMeta = dealRecord[OP_NOTES_FIELD_API] || "";
+    STATE.opMetaByDeal[dealId] = parseOpMetaJson(rawMeta);
+  }
+}
+
+async function persistChecklistToCrm(dealId, items) {
+  const serialized = serializeChecklistData(items);
+
+  await ZOHO.CRM.API.updateRecord({
+    Entity: "Deals",
+    APIData: {
+      id: dealId,
+      [CHECKLIST_FIELD_API]: serialized || null
+    }
+  });
+
+  STATE.checklistByDeal[dealId] = { items };
+  const booking = STATE.bookings.find((b) => b.id === dealId);
+  if (booking) booking[CHECKLIST_FIELD_API] = serialized;
+  if (STATE.dealFullRecord[dealId]) STATE.dealFullRecord[dealId][CHECKLIST_FIELD_API] = serialized;
+}
+
+function parseOpMetaJson(rawStr) {
+  if (!rawStr || !String(rawStr).trim()) return {};
+  try {
+    const parsed = JSON.parse(String(rawStr));
+    return parsed && typeof parsed === "object" ? parsed : {};
+  } catch (e) {
+    return {};
+  }
+}
+
+function getOpMeta(dealId, opId) {
+  const dealMap = STATE.opMetaByDeal[dealId] || {};
+  return dealMap[opId] || { conf: "", note: "", lines: {} };
+}
+
+async function persistOpMetaToCrm(dealId, opId, metaPatch) {
+  if (!STATE.opMetaByDeal[dealId]) STATE.opMetaByDeal[dealId] = {};
+  const existing = STATE.opMetaByDeal[dealId][opId] || { conf: "", note: "", lines: {} };
+  const merged = {
+    conf: metaPatch.conf !== undefined ? metaPatch.conf : existing.conf,
+    note: metaPatch.note !== undefined ? metaPatch.note : existing.note,
+    lines: metaPatch.lines !== undefined ? metaPatch.lines : existing.lines
+  };
+
+  const hasLinesData = merged.lines && Object.values(merged.lines).some((v) => (v.conf && v.conf.trim()) || (v.note && v.note.trim()));
+  if (!merged.conf && !merged.note && !hasLinesData) {
+    delete STATE.opMetaByDeal[dealId][opId];
+  } else {
+    STATE.opMetaByDeal[dealId][opId] = merged;
+  }
+
+  const serialized = Object.keys(STATE.opMetaByDeal[dealId]).length > 0
+    ? JSON.stringify(STATE.opMetaByDeal[dealId])
+    : "";
+
+  await ZOHO.CRM.API.updateRecord({
+    Entity: "Deals",
+    APIData: {
+      id: dealId,
+      [OP_NOTES_FIELD_API]: serialized || null
+    }
+  });
+
+  const booking = STATE.bookings.find((b) => b.id === dealId);
+  if (booking) booking[OP_NOTES_FIELD_API] = serialized;
+  if (STATE.dealFullRecord[dealId]) STATE.dealFullRecord[dealId][OP_NOTES_FIELD_API] = serialized;
+}
+
+// --- BOOTLOADER & EVENT WIRING ---
+async function runBootSequence(triggerSource) {
+  if (STATE.booted) return;
+  STATE.booted = true;
+
+  const accordion = $("bookingsAccordion");
+
+  try {
+    const userRes = await ZOHO.CRM.CONFIG.getCurrentUser();
+    STATE.currentUser = userRes?.users?.[0] || null;
+
+    setSdkStatusDot("ok", `Zoho Connected (${STATE.currentUser?.full_name || "Active"})`);
+
+    await initApp();
+  } catch (err) {
+    STATE.booted = false;
+    console.error(`Zoho SDK connection error (${triggerSource}):`, err);
+    setSdkStatusDot("danger", "Zoho Connection Failed");
+    if (accordion) {
+      accordion.innerHTML = `
+        <div class="empty-state">
+          <strong>Could not establish Zoho CRM bridge (${escapeHtml(triggerSource)}).</strong><br/>
+          <span class="subtitle">Error: ${escapeHtml(err?.message || JSON.stringify(err) || "No response from parent CRM frame")}</span><br/><br/>
+          <span class="subtitle">Check Setup - Developer Hub - Widgets and confirm Base URL matches: <code>${escapeHtml(window.location.origin + window.location.pathname)}</code></span>
+        </div>
+      `;
+    }
+  }
+}
+
+function bootZohoSDK() {
+  if (typeof ZOHO === "undefined" || !ZOHO.embeddedApp) {
+    setSdkStatusDot("danger", "Zoho SDK Missing");
+    return;
+  }
+
+  ZOHO.embeddedApp.on("PageLoad", function () {
+    runBootSequence("PageLoad");
+  });
+
+  try {
+    ZOHO.embeddedApp.init();
+  } catch (e) {
+    console.error("ZOHO.embeddedApp.init threw:", e);
+  }
+
+  setTimeout(function () {
+    if (!STATE.booted) {
+      runBootSequence("DirectInit");
+    }
+  }, 1200);
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", bootZohoSDK);
+} else {
+  bootZohoSDK();
+}
+
+function restoreCachedUsers() {
+  try {
+    const raw = sessionStorage.getItem(USERS_SESSION_KEY);
+    if (!raw) return false;
+    const parsed = JSON.parse(raw);
+    if (parsed && Date.now() - (parsed.ts || 0) < USERS_TTL_MS && Array.isArray(parsed.users)) {
+      STATE.crmUsers = parsed.users;
+      return true;
+    }
+  } catch (e) {
+    // ignore
+  }
+  return false;
+}
+
+async function initApp() {
+  const defWin = getDefaultDateWindow();
+  if ($("filterPlatform")) {
+    $("filterPlatform").value = "Bamba Travel";
+  }
+  if ($("filterOwner")) {
+    $("filterOwner").value = "ALL";
+  }
+  if ($("filterSinceDate") && !$("filterSinceDate").value) {
+    $("filterSinceDate").value = defWin.fromIso;
+  }
+  if ($("filterToDate") && !$("filterToDate").value) {
+    $("filterToDate").value = defWin.toIso;
+  }
+
+  const savedPrefs = loadUserFilterPrefs();
+  applySavedFilterPrefs(savedPrefs);
+  restoreCachedCatalogs();
+
+  populatePayModalAccounts();
+  bindEvents();
+
+  if (!restoreCachedUsers()) {
+    ZOHO.CRM.API.getAllUsers({ Type: "ActiveUsers" })
+      .then((res) => {
+        STATE.crmUsers = res?.users || [];
+        try {
+          sessionStorage.setItem(USERS_SESSION_KEY, JSON.stringify({
+            ts: Date.now(),
+            users: STATE.crmUsers
+          }));
+        } catch (e) {
+          // ignore
+        }
+        if (STATE.expandedBookingId) renderBookingsAccordion();
+      })
+      .catch((e) => console.warn("Could not fetch CRM users", e));
+  }
+
+  await loadBookings(savedPrefs?.owner || "ALL");
+}
+
+function populatePayModalAccounts() {
+  const payMethodSel = $("payMethod");
+  if (payMethodSel) {
+    payMethodSel.innerHTML = BOOKS_ACCOUNTS
+      .map((acc) => `<option value="${acc}">${acc}</option>`)
+      .join("");
+  }
+}
+
+let searchDebounceTimer = null;
+
+function bindEvents() {
+  if ($("filterStage")) $("filterStage").addEventListener("change", () => loadBookings());
+  if ($("filterSinceDate")) {
+    $("filterSinceDate").addEventListener("change", () => {
+      saveUserFilterPrefs(true);
+      loadBookings();
+    });
+  }
+  if ($("filterToDate")) {
+    $("filterToDate").addEventListener("change", () => {
+      saveUserFilterPrefs(true);
+      loadBookings();
+    });
+  }
+  if ($("filterPlatform")) {
+    $("filterPlatform").addEventListener("change", () => {
+      saveUserFilterPrefs(false);
+      applyFilters();
+    });
+  }
+  if ($("filterOwner")) {
+    $("filterOwner").addEventListener("change", () => {
+      saveUserFilterPrefs(false);
+      applyFilters();
+    });
+  }
+  if ($("filterStartDate")) {
+    $("filterStartDate").addEventListener("change", () => {
+      saveUserFilterPrefs(false);
+      applyFilters();
+    });
+  }
+  if ($("btnLoadProgress")) {
+    $("btnLoadProgress").addEventListener("click", () => {
+      fetchBulkOperationsForProgress(STATE.loadGeneration, true);
+    });
+  }
+  if ($("btnResetFilters")) {
+    $("btnResetFilters").addEventListener("click", resetAllFilters);
+  }
+  if ($("searchInput")) {
+    $("searchInput").addEventListener("input", () => {
+      applyFilters();
+      clearTimeout(searchDebounceTimer);
+      searchDebounceTimer = setTimeout(async () => {
+        const term = ($("searchInput")?.value || "").trim();
+        if (term.length >= 3 && STATE.filteredBookings.length === 0) {
+          await searchHistoricalBookings(term);
+        }
+      }, 450);
+    });
+  }
+
+  document.querySelectorAll("#mainTabs .tab-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const target = btn.dataset.tab;
+      STATE.activeTab = target;
+
+      document.querySelectorAll("#mainTabs .tab-btn").forEach((b) => b.classList.remove("active"));
+      btn.classList.add("active");
+
+      document.querySelectorAll(".tab-view").forEach((view) => view.classList.add("hidden"));
+      const targetView = $(`tab-${target}`);
+      if (targetView) targetView.classList.remove("hidden");
+
+      if (target === "finance") renderFinanceOverview();
+    });
+  });
+
+  // Load Services Modal events
+  if ($("closeLoadServicesModal")) $("closeLoadServicesModal").onclick = () => toggleModal("loadServicesModal", false);
+  if ($("cancelLoadServices")) $("cancelLoadServices").onclick = () => toggleModal("loadServicesModal", false);
+  if ($("btnModeText")) $("btnModeText").onclick = () => setLoadServicesMode("TEXT");
+  if ($("btnModeCsv")) $("btnModeCsv").onclick = () => setLoadServicesMode("CSV");
+  if ($("btnDownloadServicesTemplate")) $("btnDownloadServicesTemplate").onclick = downloadServicesCsvTemplate;
+  if ($("btnPreviewServices")) $("btnPreviewServices").onclick = previewParsedServices;
+  if ($("servicesCsvFile")) $("servicesCsvFile").onchange = previewParsedServices;
+  if ($("submitLoadServices")) $("submitLoadServices").onclick = submitLoadedServicesChecklist;
+
+  // Bulk Operations Modal events
+  if ($("closeBulkModal")) $("closeBulkModal").onclick = () => toggleModal("bulkModal", false);
+  if ($("cancelBulk")) $("cancelBulk").onclick = () => toggleModal("bulkModal", false);
+  if ($("btnAddRow")) $("btnAddRow").onclick = () => addBulkRow();
+  if ($("submitBulk")) $("submitBulk").onclick = submitBulkOperations;
+
+  // Pay & Schedule Modal events
+  if ($("closePayModal")) $("closePayModal").onclick = () => toggleModal("payModal", false);
+  if ($("cancelPay")) $("cancelPay").onclick = () => toggleModal("payModal", false);
+  if ($("btnCopyPayRef")) {
+    $("btnCopyPayRef").onclick = (e) => {
+      const refText = $("payOpName")?.textContent || "";
+      window.copyText(e, refText, "Reference");
+    };
+  }
+  if ($("btnRefreshOpManifest")) {
+    $("btnRefreshOpManifest").onclick = async () => {
+      const dealId = STATE.expandedBookingId;
+      if (!dealId) return;
+      if (!STATE.passengersByDeal[dealId]) {
+        await fetchPassengersForDeal(dealId);
+      }
+      if ($("payPassengerDetails")) {
+        $("payPassengerDetails").value = buildSupplierPassengerDetailsText(dealId);
+      }
+      showToast("Passenger manifest refreshed from Booking!");
+    };
+  }
+  if ($("payActionType")) {
+    $("payActionType").onchange = (e) => {
+      const val = e.target.value;
+      $("scheduledFields")?.classList.toggle("hidden", val !== "SCHEDULED");
+      $("paidNowFields")?.classList.toggle("hidden", val !== "PAID_NOW");
+    };
+  }
+  if ($("submitPay")) $("submitPay").onclick = submitOperationUpdate;
+}
+
+function toggleModal(id, show) {
+  const el = $(id);
+  if (el) el.classList.toggle("hidden", !show);
+}
