@@ -850,10 +850,8 @@ window.copyAllManifest = function (e, dealId) {
     return parts.join(" | ");
   });
 
-  const header = `Booking #${b?.Booking_Number || ""} — ${b?.Deal_Name || ""} (${paxList.length} PAX)
-`;
-  navigator.clipboard.writeText(header + lines.join("
-"));
+  const header = `Booking #${b?.Booking_Number || ""} — ${b?.Deal_Name || ""} (${paxList.length} PAX)\n`;
+  navigator.clipboard.writeText(header + lines.join("\n"));
   showToast(`Copied manifest for ${paxList.length} passenger(s)!`);
 };
 
@@ -865,8 +863,7 @@ function downloadServicesCsvTemplate() {
     "2026-12-02,Full Day Guided City & Ruins Tour,Include bilingual guide",
     "2026-12-03,Shuttle Transfer to Next Destination,Morning departure 08:00"
   ];
-  const blob = new Blob([csvRows.join("
-")], { type: "text/csv;charset=utf-8;" });
+  const blob = new Blob([csvRows.join("\n")], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
   const a = document.createElement("a");
   a.href = url;
@@ -938,15 +935,14 @@ function splitDelimitedLine(line, delimiter) {
 
 function parseRawServiceLines(rawText, defaultDateIso) {
   const lines = String(rawText || "")
-    .split(/?
-/)
+    .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
 
   if (!lines.length) return [];
 
   const sample = lines[0];
-  const delimiter = sample.includes(";") && !sample.includes(",") ? ";" : (sample.includes("	") ? "	" : ",");
+  const delimiter = sample.includes(";") && !sample.includes(",") ? ";" : (sample.includes("\t") ? "\t" : ",");
   const parsed = [];
 
   lines.forEach((line, idx) => {
