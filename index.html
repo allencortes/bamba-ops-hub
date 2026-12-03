@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Bamba Travel — OPS Hub</title>
   <script src="https://live.zwidgets.com/js-sdk/1.2/ZohoEmbededAppSDK.min.js"></script>
-  <link rel="stylesheet" href="styles.css?v=2.1" />
+  <link rel="stylesheet" href="styles.css?v=2.2" />
 </head>
 <body>
   <header class="topbar">
@@ -26,7 +26,7 @@
       <select id="filterPlatform" title="Brand / Platform">
         <option value="ALL">All Brands</option>
         <option value="Bamba Travel" selected>Bamba Travel</option>
-        <option value="BeDMC">BeDMC</option>
+        <option value="BeDMC">BeDMC (All DMCs)</option>
         <option value="Baboo Travel">Baboo Travel</option>
       </select>
 
@@ -46,9 +46,9 @@
       <input type="date" id="filterToDate" title="Trips To" />
 
       <div class="search-input-wrap">
-            <input type="text" id="searchInput" class="search-compact" placeholder="🔍 Search #ID, pax, trip..." title="Search Booking / Passenger in OPS Hub" />
-            <button type="button" id="btnClearSearch" class="search-clear-btn hidden" title="Clear search">✕</button>
-          </div>
+        <input type="text" id="searchInput" class="search-compact" placeholder="🔍 Search #ID, pax, trip..." title="Search Booking / Passenger in OPS Hub" />
+        <button type="button" id="btnClearSearch" class="search-clear-btn hidden" title="Clear search">✕</button>
+      </div>
 
       <button type="button" id="btnLoadProgress" class="btn-progress-navy" title="Recalculate % progress for all visible bookings">Load Progress</button>
       <button type="button" id="btnResetFilters" class="btn-reset-navy" title="Reset to Bamba Travel · All Coordinators · Next 30 days">Reset</button>
@@ -90,7 +90,7 @@
       <div class="modal-header">
         <div>
           <h3>Load Planned Trip Services — <span id="loadServicesBookingLabel"></span></h3>
-          <span class="subtitle">Paste the itinerary/services list or upload a CSV from Sales so Operations can track &amp; book them step-by-step</span>
+          <span class="subtitle">Paste the itinerary/services list or upload a CSV (supports Hotel Check-out dates, Supplier Name &amp; Estimated Cost)</span>
         </div>
         <button class="btn-icon" id="closeLoadServicesModal">✕</button>
       </div>
@@ -100,24 +100,25 @@
             <button type="button" class="btn btn-primary btn-sm" id="btnModeText">Paste Text / Lines</button>
             <button type="button" class="btn btn-secondary btn-sm" id="btnModeCsv">Upload CSV File</button>
           </div>
-          <button type="button" class="btn btn-secondary btn-sm" id="btnDownloadServicesTemplate">⬇ Download CSV Template for Sales</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnDownloadServicesTemplate">⬇ Download CSV Template for Sales / FIT</button>
         </div>
 
         <div id="modeTextBox">
           <label class="subtitle" style="display:block; margin-bottom:6px;">
-            Format per line: <code>YYYY-MM-DD, Service Name, Optional Note</code> (or just <code>Service Name</code> — defaults to Trip Start Date)
+            Format per line: <code>Start Date, Service Name, Check-out Date (Hotels), Supplier, Est. Cost, Note</code>
+            <br/>(Any optional column can be left blank, e.g. <code>2026-12-01, Hotel Casa Andina, 2026-12-04, Casa Andina, 450, 2 Double Rooms</code> or <code>2026-12-02, City Tour, , Marvelus, 85, Include lunch</code>)
           </label>
           <textarea
             id="servicesTextInput"
             rows="7"
             style="width:100%; padding:10px; font-family:monospace; font-size:12px; border:1px solid var(--border, #d1d5db); border-radius:6px;"
-            placeholder="2026-12-01, Arrival Transfer Airport to Hotel, Flight AA123 at 14:30&#10;2026-12-02, Full Day Sacred Valley Tour, Include lunch&#10;2026-12-03, Train Ollantaytambo to Aguas Calientes"
+            placeholder="2026-12-01, Hotel Tierra Viva Miraflores, 2026-12-04, Tierra Viva Hotels, 420, 2 Standard Rooms&#10;2026-12-02, Full Day Sacred Valley Tour, , Marvelus Travel, 95, Include lunch&#10;2026-12-03, Train Ollantaytambo to Aguas Calientes, , PeruRail, 160, Expedition class"
           ></textarea>
         </div>
 
         <div id="modeCsvBox" class="hidden">
           <label class="subtitle" style="display:block; margin-bottom:6px;">
-            Select a <code>.csv</code> file with columns: <strong>Date, Service, Note</strong>
+            Select a <code>.csv</code> file with columns: <strong>Start Date, Service, Check-out Date, Supplier, Estimated Cost, Note</strong>
           </label>
           <input type="file" id="servicesCsvFile" accept=".csv,text/csv" style="padding:8px; border:1px dashed var(--border, #d1d5db); border-radius:6px; width:100%;" />
         </div>
@@ -130,12 +131,15 @@
           <button type="button" class="btn btn-secondary btn-sm" id="btnPreviewServices">Preview Parsed List</button>
         </div>
 
-        <div id="servicesPreviewBox" class="table-wrapper hidden" style="margin-top:12px; max-height:220px; overflow:auto;">
+        <div id="servicesPreviewBox" class="table-wrapper hidden" style="margin-top:12px; max-height:240px; overflow:auto;">
           <table>
             <thead>
               <tr>
-                <th>Date</th>
+                <th>Start / Check-in</th>
+                <th>Check-out / Nights</th>
                 <th>Service</th>
+                <th>Supplier</th>
+                <th>Est. Cost</th>
                 <th>Note</th>
               </tr>
             </thead>
@@ -150,13 +154,76 @@
     </div>
   </div>
 
-  <!-- MODAL: CREATE OPERATIONS (GROUPED BY SUPPLIER) -->
+  <!-- MODAL: PASTE / IMPORT PASSENGER LIST -->
+  <div id="importPassengersModal" class="modal hidden">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <div>
+          <h3>Import / Paste Passenger List — <span id="importPaxBookingLabel"></span></h3>
+          <span class="subtitle">Paste a passenger roster to create CRM Passenger records in bulk, or attach a manifest / passport file directly to this Booking</span>
+        </div>
+        <button class="btn-icon" id="closeImportPaxModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>Option 1: Paste Passenger Lines (creates individual Passenger records in Zoho CRM)</label>
+          <span class="subtitle" style="margin-bottom:4px;">
+            Format per line: <code>Full Name, Country, DOB (YYYY-MM-DD), Passport No, Expiry (YYYY-MM-DD), Gender (Male/Female), Mobile, Email, Dietary/Medical</code>
+            <br/>(Or simply paste one Full Name per line — optional fields can be omitted)
+          </span>
+          <textarea
+            id="importPaxTextInput"
+            rows="6"
+            style="width:100%; padding:10px; font-family:monospace; font-size:12px; border:1px solid var(--border, #d1d5db); border-radius:6px;"
+            placeholder="Johnathan Doe, United States, 1988-05-14, A12345678, 2031-05-13, Male, +1 555 234 5678, john@example.com, Vegetarian&#10;Jane Marie Doe, United States, 1990-09-22, B98765432, 2032-09-21, Female, +1 555 876 5432, jane@example.com, None"
+          ></textarea>
+          <div style="display:flex; justify-content:flex-end; margin-top:6px;">
+            <button type="button" class="btn btn-secondary btn-sm" id="btnPreviewImportPax">Preview Passenger Rows</button>
+          </div>
+        </div>
+
+        <div id="importPaxPreviewBox" class="table-wrapper hidden" style="max-height:200px; overflow:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Country</th>
+                <th>DOB</th>
+                <th>Passport No</th>
+                <th>Expiry</th>
+                <th>Gender</th>
+                <th>Mobile / Email</th>
+                <th>Diet / Medical</th>
+              </tr>
+            </thead>
+            <tbody id="importPaxPreviewTbody"></tbody>
+          </table>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="form-group">
+          <label>Option 2: Attach Manifest / Passport Copy File to Booking (PDF, Excel, Word, Image)</label>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <input type="file" id="paxManifestAttachmentInput" style="flex:1; padding:6px; border:1px dashed var(--border, #d1d5db); border-radius:6px;" />
+            <button type="button" class="btn btn-secondary btn-sm" id="btnUploadPaxAttachment">📎 Upload File to Booking</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="cancelImportPax">Close</button>
+        <button type="button" class="btn btn-primary" id="submitImportPax">Create Passenger Records in CRM</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CREATE OPERATIONS (GROUPED BY SUPPLIER & CURRENCY) -->
   <div id="bulkModal" class="modal hidden">
     <div class="modal-card modal-wide">
       <div class="modal-header">
         <div>
           <h3>Create Operations for Booking <span id="modalBookingLabel"></span></h3>
-          <span class="subtitle">Rows with the same Supplier &amp; Payment setup automatically group into a single Operation (BO) · Full passenger manifest attaches automatically</span>
+          <span class="subtitle">Rows with the same Supplier, Currency &amp; Payment setup automatically group into a single Operation (BO) · Full passenger manifest attaches automatically</span>
         </div>
         <button class="btn-icon" id="closeBulkModal">✕</button>
       </div>
@@ -177,6 +244,7 @@
                 <th>Supplier (Vendor)</th>
                 <th>Service (Product)</th>
                 <th>Pax</th>
+                <th>Currency</th>
                 <th>Cost pp</th>
                 <th>Payment Flow</th>
                 <th>Pay Date / Account</th>
@@ -300,8 +368,8 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="core.js?v=2.1"></script>
-  <script src="bookings.js?v=2.1"></script>
-  <script src="operations.js?v=2.1"></script>
+  <script src="core.js?v=2.2"></script>
+  <script src="bookings.js?v=2.2"></script>
+  <script src="operations.js?v=2.2"></script>
 </body>
 </html>
