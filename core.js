@@ -258,6 +258,7 @@ function resetAllFilters() {
   if ($("filterSinceDate")) $("filterSinceDate").value = defWin.fromIso;
   if ($("filterToDate")) $("filterToDate").value = defWin.toIso;
   if ($("searchInput")) $("searchInput").value = "";
+  if ($("btnClearSearch")) $("btnClearSearch").classList.add("hidden");
   loadBookings("ALL");
   showToast("Reset to Bamba Travel · All Coordinators · Next 30 days.");
 }
@@ -764,16 +765,28 @@ function bindEvents() {
   if ($("btnResetFilters")) {
     $("btnResetFilters").addEventListener("click", resetAllFilters);
   }
-  if ($("searchInput")) {
+if ($("searchInput")) {
     $("searchInput").addEventListener("input", () => {
+      const val = $("searchInput").value || "";
+      $("btnClearSearch")?.classList.toggle("hidden", val.length === 0);
       applyFilters();
       clearTimeout(searchDebounceTimer);
       searchDebounceTimer = setTimeout(async () => {
-        const term = ($("searchInput")?.value || "").trim();
+        const term = val.trim();
         if (term.length >= 3 && STATE.filteredBookings.length === 0) {
           await searchHistoricalBookings(term);
         }
       }, 450);
+    });
+  }
+  if ($("btnClearSearch")) {
+    $("btnClearSearch").addEventListener("click", () => {
+      if ($("searchInput")) {
+        $("searchInput").value = "";
+        $("searchInput").focus();
+      }
+      $("btnClearSearch").classList.add("hidden");
+      applyFilters();
     });
   }
 
