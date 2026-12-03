@@ -246,7 +246,7 @@ async function searchHistoricalBookings(term) {
     if (added > 0) {
       STATE.bookings = sortBookingsChronologically(STATE.bookings);
       buildOwnerFilterOptions();
-      applyFilters(true);
+      applyFilters();
       showToast(`Found ${added} matching Booking(s) from CRM archive.`);
     }
   } catch (e) {
@@ -315,20 +315,21 @@ function matchesDateRange(dateStr, fromIso, toIso) {
   return true;
 }
 
-function applyFilters(ignoreDateRangeForArchiveSearch = false) {
+function applyFilters() {
   const platform = $("filterPlatform")?.value || "ALL";
   const owner = $("filterOwner")?.value || "ALL";
   const startWin = $("filterStartDate")?.value || "ALL";
   const fromIso = $("filterSinceDate")?.value || "";
   const toIso = $("filterToDate")?.value || "";
   const q = ($("searchInput")?.value || "").trim().toLowerCase();
+  const isSearching = q.length > 0;
 
   STATE.filteredBookings = STATE.bookings.filter((b) => {
     const matchPlat = platform === "ALL" || b.Sales_Platform === platform;
     const bOwnerId = b.Owner?.id || "UNASSIGNED";
     const matchOwner = owner === "ALL" || bOwnerId === owner;
-    const matchDateWin = matchesStartDateWindow(b.Trip_Start_Date, startWin);
-    const matchRange = ignoreDateRangeForArchiveSearch ? true : matchesDateRange(b.Trip_Start_Date, fromIso, toIso);
+    const matchDateWin = isSearching ? true : matchesStartDateWindow(b.Trip_Start_Date, startWin);
+    const matchRange = isSearching ? true : matchesDateRange(b.Trip_Start_Date, fromIso, toIso);
     const text = `${b.Booking_Number || ""} ${b.Deal_Name || ""} ${b.Contact_Name?.name || ""} ${b.Owner?.name || ""}`.toLowerCase();
     return matchPlat && matchOwner && matchDateWin && matchRange && text.includes(q);
   });
