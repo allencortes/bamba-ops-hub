@@ -222,7 +222,7 @@ input:focus, select:focus, textarea:focus {
 
 .container {
   padding: 18px 24px;
-  max-width: 1520px;
+  max-width: 1560px;
   margin: 0 auto;
 }
 
@@ -303,6 +303,7 @@ input:focus, select:focus, textarea:focus {
 .badge-warn { background: var(--warn-bg); color: var(--warn); }
 .badge-danger { background: var(--danger-bg); color: var(--danger); }
 .badge-info { background: var(--info-bg); color: var(--info-text); }
+.badge-hotel { background: #ede9fe; color: #5b21b6; border: 1px solid #ddd6fe; }
 
 .plat-badge {
   display: inline-block;
@@ -532,6 +533,8 @@ input:focus, select:focus, textarea:focus {
   display: flex;
   justify-content: space-between;
   align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
   cursor: pointer;
   font-weight: 700;
   font-size: 12px;
@@ -635,12 +638,42 @@ input:focus, select:focus, textarea:focus {
 
 .add-note-row {
   display: flex;
+  flex-wrap: wrap;
+  align-items: center;
   gap: 8px;
   margin-top: 8px;
 }
 
-.add-note-row input {
+.add-note-row input[type="text"] {
   flex: 1;
+  min-width: 220px;
+}
+
+.file-attach-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 5px 10px;
+  background: #f8fafc;
+  border: 1px dashed #94a3b8;
+  border-radius: 6px;
+  font-size: 11.5px;
+  font-weight: 600;
+  color: #334155;
+  cursor: pointer;
+  white-space: nowrap;
+}
+
+.file-attach-label:hover {
+  border-color: var(--primary);
+  color: var(--primary);
+  background: #eff6ff;
+}
+
+.file-attach-label.has-file {
+  background: #dbeafe;
+  border-color: var(--primary);
+  color: #1d4ed8;
 }
 
 .ops-table-box {
@@ -718,12 +751,31 @@ input:focus, select:focus, textarea:focus {
   border-radius: 5px;
   background: #ffffff;
   color: var(--text);
-  max-width: 128px;
+  max-width: 124px;
 }
 
 .plan-date-input:hover,
 .plan-date-input:focus {
   border-color: var(--primary);
+}
+
+.hotel-dates-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.hotel-date-row {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+}
+
+.hotel-date-tag {
+  font-weight: 700;
+  color: #5b21b6;
+  min-width: 34px;
 }
 
 .service-line-list {
@@ -857,7 +909,7 @@ tr:hover {
 }
 
 .modal-wide {
-  max-width: 1160px;
+  max-width: 1220px;
 }
 
 .modal-header, .modal-footer {
@@ -928,6 +980,7 @@ tr:hover {
   z-index: 200;
   box-shadow: 0 10px 20px rgba(0, 0, 0, 0.22);
 }
+
 /* Search Clear (X) Button */
 .search-input-wrap {
   position: relative;
