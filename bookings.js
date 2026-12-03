@@ -1,4 +1,4 @@
-// OPS Hub v2.1 — bookings.js: Deals Loading, Filtering, Accordion Rendering, Passengers, Notes, Checklist & Finance
+// OPS Hub v2.2 — bookings.js: Deals Loading, Filtering, Accordion Rendering, Passengers, Notes, Checklist & Finance
 function buildDealsCriteria(stage, sinceDate, toDate) {
   const parts = [`(Stage:equals:${stage})`];
 
@@ -153,7 +153,6 @@ async function fetchPaginatedDealsProgressive(criteriaQuery, generationId, prefe
     buildOwnerFilterOptions(page === 1 ? preferredOwnerId : null);
     applyFilters();
 
-    // HUB-22: Trigger non-blocking background progress calculation right after page 1 renders
     if (page === 1 && !STATE.initialProgressLoaded && STATE.bookings.length > 0) {
       STATE.initialProgressLoaded = true;
       fetchBulkOperationsForProgress(generationId, false);
@@ -302,6 +301,15 @@ function matchesDateRange(dateStr, fromIso, toIso) {
   return true;
 }
 
+function matchesBrandFilter(salesPlatform, selectedFilter) {
+  if (selectedFilter === "ALL") return true;
+  const val = (salesPlatform || "").trim();
+  if (selectedFilter === "BeDMC") {
+    return val === "BeDMC" || val === "BeMexicoDMC" || val === "BePeruDMC";
+  }
+  return val === selectedFilter;
+}
+
 function applyFilters() {
   const platform = $("filterPlatform")?.value || "ALL";
   const owner = $("filterOwner")?.value || "ALL";
@@ -313,7 +321,7 @@ function applyFilters() {
   const isCustomRange = startWin === "ALL";
 
   STATE.filteredBookings = STATE.bookings.filter((b) => {
-    const matchPlat = platform === "ALL" || b.Sales_Platform === platform;
+    const matchPlat = matchesBrandFilter(b.Sales_Platform, platform);
     const bOwnerId = b.Owner?.id || "UNASSIGNED";
     const matchOwner = owner === "ALL" || bOwnerId === owner;
 
@@ -564,18 +572,18 @@ async function fetchPassengersForDeal(dealId) {
       return;
     }
   } catch (e) {
-    // Fallback to CustomModule5 search
+    // Fallback to direct Passengers search
   }
 
   try {
     const searchRes = await ZOHO.CRM.API.searchRecord({
-      Entity: "CustomModule5",
+      Entity: "Passengers",
       Type: "criteria",
-      Query: `(Booking_Name:equals:${dealId})`
+      Query: `(Bookings:equals:${dealId})`
     });
     STATE.passengersByDeal[dealId] = (searchRes && searchRes.data) ? searchRes.data : [];
   } catch (err) {
-    console.warn("No passengers found in CustomModule5:", err);
+    console.warn("No passengers found in Passengers module:", err);
     STATE.passengersByDeal[dealId] = [];
   }
 }
@@ -692,7 +700,7 @@ window.saveSubheaderDetails = async function (e, dealId) {
   }
 };
 
-// --- PASSENGERS & PASSPORTS (Add & Inline Edit in CustomModule5) ---
+// --- PASSENGERS & PASSPORTS (Verified Module: Passengers | Passport_No | Mobile | Bookings) ---
 window.toggleAddPassengerForm = function (e, dealId, show) {
   if (e) e.stopPropagation();
   if (!STATE.openSubDrawers[dealId]) {
@@ -726,14 +734,14 @@ window.createPassengerRecord = async function (e, dealId) {
 
   const recordData = {
     Name: nameVal,
-    Booking_Name: dealId
+    Bookings: dealId
   };
   if (countryVal) recordData.Country = countryVal;
   if (dobVal) recordData.Date_of_Birth = dobVal;
-  if (passportVal) recordData.Passport_Number = passportVal;
+  if (passportVal) recordData.Passport_No = passportVal;
   if (expiryVal) recordData.Passport_Expiry_Date = expiryVal;
   if (genderVal) recordData.Gender = genderVal;
-  if (mobileVal) recordData.Passenger_Mobile = mobileVal;
+  if (mobileVal) recordData.Mobile = mobileVal;
   if (phoneVal) recordData.Passenger_Phone = phoneVal;
   if (emailVal) recordData.Email = emailVal;
   if (dietVal) recordData.Dietary_Requirements = dietVal;
@@ -742,7 +750,7 @@ window.createPassengerRecord = async function (e, dealId) {
   try {
     showToast("Adding passenger to Zoho CRM...");
     await ZOHO.CRM.API.insertRecord({
-      Entity: "CustomModule5",
+      Entity: "Passengers",
       APIData: [recordData],
       Trigger: ["workflow"]
     });
@@ -753,7 +761,7 @@ window.createPassengerRecord = async function (e, dealId) {
     showToast(`Passenger "${nameVal}" added!`);
   } catch (err) {
     console.error("Error creating passenger:", err);
-    showToast("Could not add passenger. Check field permissions.");
+    showToast("Could not add passenger. Verify Country/Gender values.");
   }
 };
 
@@ -787,25 +795,36 @@ window.savePassengerRowEdit = async function (e, dealId, passengerId, rowIndex) 
     return;
   }
 
+  const countryVal = ($(`pax_edit_country_${key}`)?.value || "").trim();
+  const dobVal = ($(`pax_edit_dob_${key}`)?.value || "").trim();
+  const passportVal = ($(`pax_edit_passport_${key}`)?.value || "").trim();
+  const expiryVal = ($(`pax_edit_expiry_${key}`)?.value || "").trim();
+  const genderVal = ($(`pax_edit_gender_${key}`)?.value || "").trim();
+  const mobileVal = ($(`pax_edit_mobile_${key}`)?.value || "").trim();
+  const phoneVal = ($(`pax_edit_phone_${key}`)?.value || "").trim();
+  const emailVal = ($(`pax_edit_email_${key}`)?.value || "").trim();
+  const dietVal = ($(`pax_edit_diet_${key}`)?.value || "").trim();
+  const medVal = ($(`pax_edit_med_${key}`)?.value || "").trim();
+
   const updatePayload = {
     id: targetId,
     Name: nameVal,
-    Country: ($(`pax_edit_country_${key}`)?.value || "").trim(),
-    Date_of_Birth: ($(`pax_edit_dob_${key}`)?.value || "").trim() || null,
-    Passport_Number: ($(`pax_edit_passport_${key}`)?.value || "").trim(),
-    Passport_Expiry_Date: ($(`pax_edit_expiry_${key}`)?.value || "").trim() || null,
-    Gender: ($(`pax_edit_gender_${key}`)?.value || "").trim(),
-    Passenger_Mobile: ($(`pax_edit_mobile_${key}`)?.value || "").trim(),
-    Passenger_Phone: ($(`pax_edit_phone_${key}`)?.value || "").trim(),
-    Email: ($(`pax_edit_email_${key}`)?.value || "").trim(),
-    Dietary_Requirements: ($(`pax_edit_diet_${key}`)?.value || "").trim(),
-    Medical_Conditions: ($(`pax_edit_med_${key}`)?.value || "").trim()
+    Country: countryVal || null,
+    Date_of_Birth: dobVal || null,
+    Passport_No: passportVal || null,
+    Passport_Expiry_Date: expiryVal || null,
+    Gender: genderVal || null,
+    Mobile: mobileVal || null,
+    Passenger_Phone: phoneVal || null,
+    Email: emailVal || null,
+    Dietary_Requirements: dietVal || null,
+    Medical_Conditions: medVal || null
   };
 
   try {
     showToast("Saving passenger details...");
     await ZOHO.CRM.API.updateRecord({
-      Entity: "CustomModule5",
+      Entity: "Passengers",
       APIData: updatePayload,
       Trigger: ["workflow"]
     });
@@ -816,9 +835,214 @@ window.savePassengerRowEdit = async function (e, dealId, passengerId, rowIndex) 
     showToast(`Updated passenger "${nameVal}".`);
   } catch (err) {
     console.error("Error updating passenger:", err);
-    showToast("Could not update passenger record.");
+    const detailMsg = err?.data?.[0]?.message || err?.message || "Verify Country spelling in English.";
+    showToast(`Could not update passenger: ${detailMsg}`);
   }
 };
+
+// --- IMPORT / PASTE PASSENGERS MODAL & MANIFEST ATTACHMENT ---
+window.openImportPassengersModal = function (e, dealId) {
+  if (e) e.stopPropagation();
+  const b = STATE.dealFullRecord[dealId] || STATE.bookings.find((item) => item.id === dealId);
+  if (!b) return;
+
+  STATE.importPaxDealId = dealId;
+  STATE.parsedImportPassengers = [];
+  if ($("importPaxBookingLabel")) {
+    $("importPaxBookingLabel").textContent = `#${b.Booking_Number || ""} (${b.Deal_Name || ""})`;
+  }
+  if ($("importPaxTextInput")) $("importPaxTextInput").value = "";
+  if ($("paxManifestAttachmentInput")) $("paxManifestAttachmentInput").value = "";
+  if ($("importPaxPreviewBox")) $("importPaxPreviewBox").classList.add("hidden");
+  if ($("importPaxPreviewTbody")) $("importPaxPreviewTbody").innerHTML = "";
+
+  toggleModal("importPassengersModal", true);
+};
+
+function normalizeGenderOption(rawGender) {
+  const g = String(rawGender || "").trim().toLowerCase();
+  if (!g) return "";
+  if (g === "m" || g === "male" || g === "masculino" || g === "hombre") return "Male";
+  if (g === "f" || g === "female" || g === "femenino" || g === "mujer") return "Female";
+  if (g.includes("prefer") || g.includes("not") || g === "other" || g === "otro") return "Prefer Not to Disclose";
+  return "";
+}
+
+function parseRawPassengerLines(rawText) {
+  const lines = String(rawText || "")
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .filter(Boolean);
+
+  if (!lines.length) return [];
+  const sample = lines[0];
+  const delimiter = sample.includes("\t") ? "\t" : (sample.includes(";") && !sample.includes(",") ? ";" : ",");
+  const parsed = [];
+
+  lines.forEach((line, idx) => {
+    const cleanLine = line.replace(/^\d+[\.\)\-]\s*/, "");
+    const cols = splitDelimitedLine(cleanLine, delimiter);
+
+    if (idx === 0 && cols.length >= 2) {
+      const c0 = cols[0].toLowerCase();
+      if (c0 === "name" || c0 === "full name" || c0 === "passenger" || c0 === "nombre") return;
+    }
+
+    const name = (cols[0] || "").trim();
+    if (!name) return;
+
+    const country = (cols[1] || "").trim();
+    const dob = parseDateSafe(cols[2]) ? toIsoDateInput(cols[2]) : "";
+    const passport = (cols[3] || "").trim();
+    const expiry = parseDateSafe(cols[4]) ? toIsoDateInput(cols[4]) : "";
+    const gender = normalizeGenderOption(cols[5]);
+    const mobile = (cols[6] || "").trim();
+    const email = (cols[7] || "").trim();
+    const dietMed = cols.slice(8).join(", ").trim();
+
+    parsed.push({
+      Name: name,
+      Country: country,
+      Date_of_Birth: dob,
+      Passport_No: passport,
+      Passport_Expiry_Date: expiry,
+      Gender: gender,
+      Mobile: mobile,
+      Email: email,
+      Dietary_Requirements: dietMed
+    });
+  });
+
+  return parsed;
+}
+
+function previewImportedPassengers() {
+  const raw = $("importPaxTextInput")?.value || "";
+  const items = parseRawPassengerLines(raw);
+  STATE.parsedImportPassengers = items;
+
+  const box = $("importPaxPreviewBox");
+  const tbody = $("importPaxPreviewTbody");
+  if (!box || !tbody) return;
+
+  if (!items.length) {
+    box.classList.add("hidden");
+    showToast("No valid passenger lines detected.");
+    return;
+  }
+
+  tbody.innerHTML = items.map((p) => `
+    <tr>
+      <td><strong>${escapeHtml(p.Name)}</strong></td>
+      <td>${escapeHtml(p.Country || "-")}</td>
+      <td>${escapeHtml(fmtDateDisplay(p.Date_of_Birth, "-"))}</td>
+      <td class="mono">${escapeHtml(p.Passport_No || "-")}</td>
+      <td>${escapeHtml(fmtDateDisplay(p.Passport_Expiry_Date, "-"))}</td>
+      <td>${escapeHtml(p.Gender || "-")}</td>
+      <td>${escapeHtml([p.Mobile, p.Email].filter(Boolean).join(" / ") || "-")}</td>
+      <td>${escapeHtml(p.Dietary_Requirements || "-")}</td>
+    </tr>
+  `).join("");
+  box.classList.remove("hidden");
+}
+
+async function submitImportedPassengers() {
+  const dealId = STATE.importPaxDealId;
+  if (!dealId) return;
+
+  const items = parseRawPassengerLines($("importPaxTextInput")?.value || "");
+  if (!items.length) {
+    showToast("Paste at least one passenger line first.");
+    return;
+  }
+
+  const apiRecords = items.map((p) => {
+    const rec = {
+      Name: p.Name,
+      Bookings: dealId
+    };
+    if (p.Country) rec.Country = p.Country;
+    if (p.Date_of_Birth) rec.Date_of_Birth = p.Date_of_Birth;
+    if (p.Passport_No) rec.Passport_No = p.Passport_No;
+    if (p.Passport_Expiry_Date) rec.Passport_Expiry_Date = p.Passport_Expiry_Date;
+    if (p.Gender) rec.Gender = p.Gender;
+    if (p.Mobile) rec.Mobile = p.Mobile;
+    if (p.Email) rec.Email = p.Email;
+    if (p.Dietary_Requirements) rec.Dietary_Requirements = p.Dietary_Requirements;
+    return rec;
+  });
+
+  const btn = $("submitImportPax");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Importing...";
+  }
+
+  try {
+    showToast(`Creating ${apiRecords.length} Passenger record(s) in CRM...`);
+    await ZOHO.CRM.API.insertRecord({
+      Entity: "Passengers",
+      APIData: apiRecords,
+      Trigger: ["workflow"]
+    });
+
+    await fetchPassengersForDeal(dealId);
+    toggleModal("importPassengersModal", false);
+    renderBookingsAccordion();
+    showToast(`Imported ${apiRecords.length} passenger(s) successfully!`);
+  } catch (err) {
+    console.error("Bulk passenger import error:", err);
+    showToast("Error importing passengers. Check Country names (English) & Date formats.");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Create Passenger Records in CRM";
+    }
+  }
+}
+
+async function uploadPassengerManifestAttachment() {
+  const dealId = STATE.importPaxDealId;
+  const fileInput = $("paxManifestAttachmentInput");
+  const file = fileInput?.files?.[0];
+  if (!dealId || !file) {
+    showToast("Choose a manifest or passport file first.");
+    return;
+  }
+
+  const btn = $("btnUploadPaxAttachment");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Uploading...";
+  }
+
+  try {
+    showToast(`Attaching "${file.name}" to Booking...`);
+    await uploadFileToDealAttachment(dealId, file);
+    await ZOHO.CRM.API.addNotes({
+      Entity: "Deals",
+      RecordID: dealId,
+      Title: "Passenger Manifest Attachment",
+      Content: `Uploaded passenger/passport file via OPS Hub: ${file.name}`
+    }).catch(() => {});
+
+    fileInput.value = "";
+    await Promise.all([
+      fetchAttachmentsForDeal(dealId),
+      fetchNotesForDeal(dealId)
+    ]);
+    renderBookingsAccordion();
+    showToast(`Attached "${file.name}" to Booking!`);
+  } catch (err) {
+    console.error("Error uploading passenger manifest attachment:", err);
+    showToast("Could not upload attachment. Try opening Booking in CRM.");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "📎 Upload File to Booking";
+    }
+  }
+}
 
 window.copyAllManifest = function (e, dealId) {
   if (e) e.stopPropagation();
@@ -830,12 +1054,14 @@ window.copyAllManifest = function (e, dealId) {
   }
 
   const lines = paxList.map((p, idx) => {
-    const phones = [p.Passenger_Mobile, p.Passenger_Phone].filter(Boolean).join(" / ");
+    const mobileVal = p.Mobile || p.Passenger_Mobile || "";
+    const phones = [mobileVal, p.Passenger_Phone].filter(Boolean).join(" / ");
+    const passportVal = p.Passport_No || p.Passport_Number || "";
     const parts = [
       `${idx + 1}. ${p.Name || "Unnamed"}`,
       p.Country ? `Nationality: ${p.Country}` : "",
       p.Date_of_Birth ? `DOB: ${fmtDateDisplay(p.Date_of_Birth)}` : "",
-      p.Passport_Number ? `Passport: ${p.Passport_Number}` : "",
+      passportVal ? `Passport: ${passportVal}` : "",
       p.Passport_Expiry_Date ? `Exp: ${fmtDateDisplay(p.Passport_Expiry_Date)}` : "",
       p.Gender ? `Gender: ${p.Gender}` : "",
       phones ? `Phone: ${phones}` : "",
@@ -850,13 +1076,13 @@ window.copyAllManifest = function (e, dealId) {
   showToast(`Copied manifest for ${paxList.length} passenger(s)!`);
 };
 
-// --- LOAD SERVICES MODAL & UNIFIED PLAN SELECTION ---
+// --- LOAD SERVICES MODAL & UNIFIED PLAN SELECTION (WITH HOTEL CHECK-OUT, SUPPLIER & EST. COST) ---
 function downloadServicesCsvTemplate() {
   const csvRows = [
-    "Date,Service,Note",
-    "2026-12-01,Arrival Transfer Airport to Hotel,Flight arrival 14:30",
-    "2026-12-02,Full Day Guided City & Ruins Tour,Include bilingual guide",
-    "2026-12-03,Shuttle Transfer to Next Destination,Morning departure 08:00"
+    "Start Date,Service,Check-out Date,Supplier,Estimated Cost,Note",
+    "2026-12-01,Hotel Tierra Viva Miraflores,2026-12-04,Tierra Viva Hotels,420,2 Standard Double Rooms",
+    "2026-12-02,Full Day Guided Sacred Valley Tour,,Marvelus Travel,95,Include bilingual guide & lunch",
+    "2026-12-03,Train Ollantaytambo to Aguas Calientes,,PeruRail,160,Expedition class"
   ];
   const blob = new Blob([csvRows.join("\n")], { type: "text/csv;charset=utf-8;" });
   const url = URL.createObjectURL(blob);
@@ -867,7 +1093,7 @@ function downloadServicesCsvTemplate() {
   a.click();
   a.remove();
   setTimeout(() => URL.revokeObjectURL(url), 4000);
-  showToast("Downloaded CSV template for Sales!");
+  showToast("Downloaded CSV template with Check-out, Supplier & Cost columns!");
 }
 
 window.openLoadServicesModal = function (e, dealId) {
@@ -946,13 +1172,16 @@ function parseRawServiceLines(rawText, defaultDateIso) {
     if (idx === 0 && cols.length >= 2) {
       const c0 = cols[0].toLowerCase();
       const c1 = cols[1].toLowerCase();
-      if ((c0 === "date" || c0 === "fecha") && (c1 === "service" || c1 === "servicio")) {
+      if ((c0.includes("date") || c0 === "fecha") && (c1.includes("service") || c1.includes("servicio"))) {
         return;
       }
     }
 
     let dateIso = "";
     let service = "";
+    let checkOutDate = "";
+    let supplier = "";
+    let estCost = "";
     let note = "";
 
     if (cols.length === 1) {
@@ -961,7 +1190,37 @@ function parseRawServiceLines(rawText, defaultDateIso) {
     } else if (parseDateSafe(cols[0])) {
       dateIso = toIsoDateInput(cols[0]);
       service = cols[1] || "";
-      note = cols.slice(2).join(", ").trim();
+      const restCols = cols.slice(2);
+
+      // Format: Start Date, Service, Check-out Date, Supplier, Est. Cost, Note
+      // Also remains backward compatible with legacy: Start Date, Service, Note
+      if (restCols.length === 1) {
+        if (parseDateSafe(restCols[0])) {
+          checkOutDate = toIsoDateInput(restCols[0]);
+        } else {
+          note = restCols[0];
+        }
+      } else if (restCols.length >= 2) {
+        let cursor = 0;
+        if (restCols[cursor] === "" || parseDateSafe(restCols[cursor])) {
+          checkOutDate = restCols[cursor] ? toIsoDateInput(restCols[cursor]) : "";
+          cursor++;
+        }
+        if (cursor < restCols.length) {
+          supplier = restCols[cursor] || "";
+          cursor++;
+        }
+        if (cursor < restCols.length) {
+          const rawCost = restCols[cursor].replace(/[$,]/g, "").trim();
+          if (rawCost === "" || !isNaN(parseFloat(rawCost))) {
+            estCost = rawCost;
+            cursor++;
+          }
+        }
+        if (cursor < restCols.length) {
+          note = restCols.slice(cursor).join(", ").trim();
+        }
+      }
     } else {
       dateIso = defaultDateIso || "";
       service = cols[0] || "";
@@ -972,7 +1231,10 @@ function parseRawServiceLines(rawText, defaultDateIso) {
       parsed.push({
         id: `chk_${Date.now()}_${idx}_${Math.floor(Math.random() * 1000)}`,
         date: dateIso,
+        checkOutDate,
         service,
+        supplier,
+        estCost,
         note,
         done: false
       });
@@ -1013,13 +1275,26 @@ async function previewParsedServices() {
     return;
   }
 
-  tbody.innerHTML = items.map((it) => `
-    <tr>
-      <td>${escapeHtml(fmtDateDisplay(it.date, "Trip Start"))}</td>
-      <td><strong>${escapeHtml(it.service)}</strong></td>
-      <td>${escapeHtml(it.note || "-")}</td>
-    </tr>
-  `).join("");
+  tbody.innerHTML = items.map((it) => {
+    const nights = calcHotelNights(it.date, it.checkOutDate);
+    const outLabel = it.checkOutDate
+      ? `${fmtDateDisplay(it.checkOutDate)}${nights ? ` (${nights}n)` : ""}`
+      : "-";
+    const costLabel = it.estCost !== "" && !isNaN(parseFloat(it.estCost))
+      ? fmtMoney(it.estCost)
+      : "-";
+
+    return `
+      <tr>
+        <td>${escapeHtml(fmtDateDisplay(it.date, "Trip Start"))}</td>
+        <td>${escapeHtml(outLabel)}</td>
+        <td><strong>${escapeHtml(it.service)}</strong></td>
+        <td>${escapeHtml(it.supplier || "-")}</td>
+        <td>${escapeHtml(costLabel)}</td>
+        <td>${escapeHtml(it.note || "-")}</td>
+      </tr>
+    `;
+  }).join("");
   box.classList.remove("hidden");
 }
 
@@ -1084,7 +1359,10 @@ window.createOperationsFromSelectedPlan = function (e, dealId) {
     dealId,
     chosenItems.map((it) => ({
       date: it.date,
-      serviceName: it.service
+      checkOutDate: it.checkOutDate || "",
+      serviceName: it.service,
+      supplierName: it.supplier || "",
+      estCost: it.estCost || ""
     }))
   );
 };
@@ -1106,6 +1384,27 @@ window.updateChecklistItemDate = async function (e, dealId, itemId, newDateIso) 
   } catch (err) {
     console.error("Error updating checklist item date:", err);
     showToast("Could not save updated date.");
+  }
+};
+
+window.updateChecklistItemCheckOutDate = async function (e, dealId, itemId, newOutIso) {
+  if (e) e.stopPropagation();
+  const entry = STATE.checklistByDeal[dealId];
+  if (!entry || !Array.isArray(entry.items)) return;
+
+  const item = entry.items.find((it) => it.id === itemId);
+  if (!item) return;
+
+  item.checkOutDate = newOutIso ? toIsoDateInput(newOutIso) : "";
+  renderBookingsAccordion();
+
+  try {
+    await persistChecklistToCrm(dealId, entry.items);
+    const nights = calcHotelNights(item.date, item.checkOutDate);
+    showToast(`Updated Check-out for "${item.service}"${nights ? ` (${nights} night${nights === 1 ? "" : "s"})` : ""}`);
+  } catch (err) {
+    console.error("Error updating check-out date:", err);
+    showToast("Could not save Check-out date.");
   }
 };
 
@@ -1165,31 +1464,70 @@ window.convertChecklistItemToOp = function (e, dealId, itemId) {
   openBulkModal(dealId, [
     {
       date: item.date,
-      serviceName: item.service
+      checkOutDate: item.checkOutDate || "",
+      serviceName: item.service,
+      supplierName: item.supplier || "",
+      estCost: item.estCost || ""
     }
   ]);
 };
 
+window.onNoteFileSelected = function (dealId) {
+  const fileInput = $(`note_file_${dealId}`);
+  const labelEl = $(`note_file_label_${dealId}`);
+  if (!fileInput || !labelEl) return;
+  const file = fileInput.files?.[0];
+  if (file) {
+    labelEl.textContent = `📎 ${file.name}`;
+    labelEl.classList.add("has-file");
+  } else {
+    labelEl.textContent = "📎 Attach File";
+    labelEl.classList.remove("has-file");
+  }
+};
+
 window.addBookingNote = async function (dealId) {
   const input = $(`note_input_${dealId}`);
-  const content = input?.value.trim();
-  if (!content) return;
+  const fileInput = $(`note_file_${dealId}`);
+  const content = input?.value.trim() || "";
+  const file = fileInput?.files?.[0] || null;
+
+  if (!content && !file) {
+    showToast("Write a note or attach a file first.");
+    return;
+  }
 
   try {
-    showToast("Saving note to Zoho CRM...");
+    showToast(file ? "Uploading attachment & saving note..." : "Saving note to Zoho CRM...");
+
+    if (file) {
+      await uploadFileToDealAttachment(dealId, file);
+    }
+
+    const noteBody = content
+      ? (file ? `${content}\n\n📎 Attached file: ${file.name}` : content)
+      : `📎 Attached file: ${file.name}`;
+
     await ZOHO.CRM.API.addNotes({
       Entity: "Deals",
       RecordID: dealId,
-      Title: "OPS Hub Note",
-      Content: content
+      Title: file ? `OPS Hub Note + Attachment (${file.name})` : "OPS Hub Note",
+      Content: noteBody
     });
-    input.value = "";
-    await fetchNotesForDeal(dealId);
+
+    if (input) input.value = "";
+    if (fileInput) fileInput.value = "";
+
+    await Promise.all([
+      fetchNotesForDeal(dealId),
+      file ? fetchAttachmentsForDeal(dealId) : Promise.resolve()
+    ]);
+
     renderBookingsAccordion();
-    showToast("Note added to Booking.");
+    showToast(file ? `Note & "${file.name}" saved!` : "Note added to Booking.");
   } catch (err) {
-    console.error("Error adding note:", err);
-    showToast("Error saving note.");
+    console.error("Error adding note/attachment:", err);
+    showToast("Error saving note or attachment.");
   }
 };
 
@@ -1321,12 +1659,12 @@ function renderExpandedBookingBody(b) {
         <div style="font-weight:600; font-size:12px; margin-bottom:8px;">+ New Passenger Record</div>
         <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(150px, 1fr)); gap:8px;">
           <input type="text" id="new_pax_name_${b.id}" placeholder="Full Name *" style="padding:5px 8px; font-size:12px;" />
-          <input type="text" id="new_pax_country_${b.id}" placeholder="Country / Nationality" style="padding:5px 8px; font-size:12px;" />
+          <input type="text" id="new_pax_country_${b.id}" placeholder="Country (English, e.g. United States)" style="padding:5px 8px; font-size:12px;" />
           <div>
             <label class="subtitle" style="font-size:10px; display:block;">Date of Birth</label>
             <input type="date" id="new_pax_dob_${b.id}" style="width:100%; padding:4px 6px; font-size:12px;" />
           </div>
-          <input type="text" id="new_pax_passport_${b.id}" placeholder="Passport Number" style="padding:5px 8px; font-size:12px;" />
+          <input type="text" id="new_pax_passport_${b.id}" placeholder="Passport No" style="padding:5px 8px; font-size:12px;" />
           <div>
             <label class="subtitle" style="font-size:10px; display:block;">Passport Expiry</label>
             <input type="date" id="new_pax_expiry_${b.id}" style="width:100%; padding:4px 6px; font-size:12px;" />
@@ -1335,7 +1673,7 @@ function renderExpandedBookingBody(b) {
             <option value="">Gender...</option>
             <option value="Male">Male</option>
             <option value="Female">Female</option>
-            <option value="Other">Other</option>
+            <option value="Prefer Not to Disclose">Prefer Not to Disclose</option>
           </select>
           <input type="text" id="new_pax_mobile_${b.id}" placeholder="Mobile / WhatsApp" style="padding:5px 8px; font-size:12px;" />
           <input type="text" id="new_pax_phone_${b.id}" placeholder="Phone" style="padding:5px 8px; font-size:12px;" />
@@ -1359,6 +1697,8 @@ function renderExpandedBookingBody(b) {
       const paxRows = pax.map((p, idx) => {
         const paxKey = `${b.id}__${p.id || idx}`;
         const isEditingThisPax = STATE.editingPassengerKey === paxKey;
+        const passportVal = p.Passport_No || p.Passport_Number || "";
+        const mobileVal = p.Mobile || p.Passenger_Mobile || "";
 
         if (isEditingThisPax) {
           return `
@@ -1367,13 +1707,13 @@ function renderExpandedBookingBody(b) {
                 <input type="text" id="pax_edit_name_${paxKey}" value="${escapeHtml(p.Name || "")}" placeholder="Full Name" style="width:100%; padding:4px 6px; font-size:12px;" />
               </td>
               <td>
-                <input type="text" id="pax_edit_country_${paxKey}" value="${escapeHtml(p.Country || "")}" placeholder="Country" style="width:100%; padding:4px 6px; font-size:12px;" />
+                <input type="text" id="pax_edit_country_${paxKey}" value="${escapeHtml(p.Country || "")}" placeholder="Country (English)" style="width:100%; padding:4px 6px; font-size:12px;" />
               </td>
               <td>
                 <input type="date" id="pax_edit_dob_${paxKey}" value="${escapeHtml(toIsoDateInput(p.Date_of_Birth))}" style="padding:4px 6px; font-size:12px;" />
               </td>
               <td>
-                <input type="text" id="pax_edit_passport_${paxKey}" value="${escapeHtml(p.Passport_Number || "")}" placeholder="Passport #" style="width:115px; padding:4px 6px; font-size:12px;" />
+                <input type="text" id="pax_edit_passport_${paxKey}" value="${escapeHtml(passportVal)}" placeholder="Passport No" style="width:115px; padding:4px 6px; font-size:12px;" />
               </td>
               <td>
                 <input type="date" id="pax_edit_expiry_${paxKey}" value="${escapeHtml(toIsoDateInput(p.Passport_Expiry_Date))}" style="padding:4px 6px; font-size:12px;" />
@@ -1383,11 +1723,11 @@ function renderExpandedBookingBody(b) {
                   <option value="" ${!p.Gender ? "selected" : ""}>-</option>
                   <option value="Male" ${p.Gender === "Male" ? "selected" : ""}>Male</option>
                   <option value="Female" ${p.Gender === "Female" ? "selected" : ""}>Female</option>
-                  <option value="Other" ${p.Gender === "Other" ? "selected" : ""}>Other</option>
+                  <option value="Prefer Not to Disclose" ${p.Gender === "Prefer Not to Disclose" ? "selected" : ""}>Prefer Not to Disclose</option>
                 </select>
               </td>
               <td>
-                <input type="text" id="pax_edit_mobile_${paxKey}" value="${escapeHtml(p.Passenger_Mobile || "")}" placeholder="Mobile" style="width:100%; padding:4px 6px; font-size:12px; margin-bottom:4px;" />
+                <input type="text" id="pax_edit_mobile_${paxKey}" value="${escapeHtml(mobileVal)}" placeholder="Mobile" style="width:100%; padding:4px 6px; font-size:12px; margin-bottom:4px;" />
                 <input type="text" id="pax_edit_phone_${paxKey}" value="${escapeHtml(p.Passenger_Phone || "")}" placeholder="Phone" style="width:100%; padding:4px 6px; font-size:12px; margin-bottom:4px;" />
                 <input type="email" id="pax_edit_email_${paxKey}" value="${escapeHtml(p.Email || "")}" placeholder="Email" style="width:100%; padding:4px 6px; font-size:12px;" />
               </td>
@@ -1407,8 +1747,8 @@ function renderExpandedBookingBody(b) {
         if (p.Dietary_Requirements) alerts.push(`<span class="badge badge-warn">Diet: ${escapeHtml(p.Dietary_Requirements)}</span>`);
         if (p.Medical_Conditions) alerts.push(`<span class="badge badge-danger">Med: ${escapeHtml(p.Medical_Conditions)}</span>`);
 
-        const hasMobile = Boolean(p.Passenger_Mobile && String(p.Passenger_Mobile).trim());
-        const hasPhone = Boolean(p.Passenger_Phone && String(p.Passenger_Phone).trim() && p.Passenger_Phone !== p.Passenger_Mobile);
+        const hasMobile = Boolean(mobileVal && String(mobileVal).trim());
+        const hasPhone = Boolean(p.Passenger_Phone && String(p.Passenger_Phone).trim() && p.Passenger_Phone !== mobileVal);
 
         return `
           <tr>
@@ -1419,12 +1759,12 @@ function renderExpandedBookingBody(b) {
             <td>${escapeHtml(p.Country || "-")}</td>
             <td>${escapeHtml(fmtDateDisplay(p.Date_of_Birth, "-"))}</td>
             <td class="mono">
-              ${p.Passport_Number ? `<span class="copy-inline" onclick="copyText(event, '${escapeJsAttr(p.Passport_Number)}', 'Passport Number')"><strong>${escapeHtml(p.Passport_Number)}</strong></span>` : `<span class="subtitle">No passport</span>`}
+              ${passportVal ? `<span class="copy-inline" onclick="copyText(event, '${escapeJsAttr(passportVal)}', 'Passport Number')"><strong>${escapeHtml(passportVal)}</strong></span>` : `<span class="subtitle">No passport</span>`}
             </td>
             <td>${escapeHtml(fmtDateDisplay(p.Passport_Expiry_Date, "-"))}</td>
             <td>${escapeHtml(p.Gender || "-")}</td>
             <td>
-              ${hasMobile ? `<div class="mono copy-inline" onclick="copyText(event, '${escapeJsAttr(p.Passenger_Mobile)}', 'Mobile')">📱 ${escapeHtml(p.Passenger_Mobile)}</div>` : ""}
+              ${hasMobile ? `<div class="mono copy-inline" onclick="copyText(event, '${escapeJsAttr(mobileVal)}', 'Mobile')">📱 ${escapeHtml(mobileVal)}</div>` : ""}
               ${hasPhone ? `<div class="mono copy-inline" onclick="copyText(event, '${escapeJsAttr(p.Passenger_Phone)}', 'Phone')">📞 ${escapeHtml(p.Passenger_Phone)}</div>` : ""}
               ${p.Email ? `<div class="product-clean-sub copy-inline" onclick="copyText(event, '${escapeJsAttr(p.Email)}', 'Email')">${escapeHtml(p.Email)}</div>` : ""}
               ${!hasMobile && !hasPhone && !p.Email ? `<span class="subtitle">-</span>` : ""}
@@ -1466,8 +1806,9 @@ function renderExpandedBookingBody(b) {
           <span>👥 Passengers &amp; Manifest (${Array.isArray(pax) ? pax.length : "..."})</span>
           ${hasAnyHealthOrDiet ? `<span class="badge badge-danger">⚠️ Dietary / Medical Info</span>` : ""}
         </div>
-        <div style="display:flex; gap:8px; align-items:center;">
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
           <button type="button" class="btn btn-secondary btn-sm" onclick="toggleAddPassengerForm(event, '${b.id}', true)">+ Add Passenger</button>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="openImportPassengersModal(event, '${b.id}')">📋 Paste List / 📎 Attach</button>
           ${Array.isArray(pax) && pax.length ? `<button type="button" class="btn btn-secondary btn-sm" onclick="copyAllManifest(event, '${b.id}')">Copy All Manifest</button>` : ""}
           <span>${drawers.passengers ? "▲" : "▼"}</span>
         </div>
@@ -1551,7 +1892,11 @@ function renderExpandedBookingBody(b) {
           ${notesListHtml}
           <div class="add-note-row">
             <input type="text" id="note_input_${b.id}" placeholder="Write a quick operational note for this Booking..." />
-            <button type="button" class="btn btn-secondary btn-sm" onclick="addBookingNote('${b.id}')">+ Add Note</button>
+            <label id="note_file_label_${b.id}" class="file-attach-label" title="Attach file to Booking & Note">
+              📎 Attach File
+              <input type="file" id="note_file_${b.id}" class="hidden" onchange="onNoteFileSelected('${b.id}')" />
+            </label>
+            <button type="button" class="btn btn-primary btn-sm" onclick="addBookingNote('${b.id}')">+ Add Note</button>
           </div>
         </div>
       ` : ""}
@@ -1582,7 +1927,7 @@ function renderExpandedBookingBody(b) {
       <div class="plan-selection-bar">
         <div>
           <strong>${validSelectedCount} planned service${validSelectedCount === 1 ? "" : "s"} selected</strong>
-          <span class="subtitle"> — Group under one supplier (e.g., Marvelus) or assign individually</span>
+          <span class="subtitle"> — Group under one supplier or assign individually</span>
         </div>
         <div style="display:flex; gap:6px;">
           <button type="button" class="btn btn-secondary btn-sm" onclick="clearSelectedPlanItems(event, '${b.id}')">Clear</button>
@@ -1625,27 +1970,73 @@ function renderExpandedBookingBody(b) {
       if (entry.type === "PLAN") {
         const it = entry.item;
         const isChecked = selectedPlanSet.has(it.id);
+        const isHotel = isHotelService(it.service, it.checkOutDate);
+        const nights = calcHotelNights(it.date, it.checkOutDate);
+        const hasEstCost = it.estCost !== undefined && it.estCost !== null && it.estCost !== "" && !isNaN(parseFloat(it.estCost));
+
+        const dateCellHtml = isHotel
+          ? `
+            <div class="hotel-dates-stack">
+              <div class="hotel-date-row">
+                <span class="hotel-date-tag">In:</span>
+                <input
+                  type="date"
+                  class="plan-date-input"
+                  value="${escapeHtml(toIsoDateInput(it.date))}"
+                  title="Hotel Check-in Date"
+                  onclick="event.stopPropagation()"
+                  onchange="updateChecklistItemDate(event, '${b.id}', '${it.id}', this.value)"
+                />
+              </div>
+              <div class="hotel-date-row">
+                <span class="hotel-date-tag">Out:</span>
+                <input
+                  type="date"
+                  class="plan-date-input"
+                  value="${escapeHtml(toIsoDateInput(it.checkOutDate))}"
+                  title="Hotel Check-out Date"
+                  onclick="event.stopPropagation()"
+                  onchange="updateChecklistItemCheckOutDate(event, '${b.id}', '${it.id}', this.value)"
+                />
+              </div>
+              <div>
+                <span class="badge badge-hotel">🏨 ${nights ? `${nights} night${nights === 1 ? "" : "s"}` : "Set Check-out"}</span>
+              </div>
+            </div>
+          `
+          : `
+            <div>
+              <input
+                type="date"
+                class="plan-date-input"
+                value="${escapeHtml(toIsoDateInput(it.date))}"
+                title="Change planned service date"
+                onclick="event.stopPropagation()"
+                onchange="updateChecklistItemDate(event, '${b.id}', '${it.id}', this.value)"
+              /><br/>
+              <span class="mono subtitle">Planned</span>
+            </div>
+          `;
+
+        const supplierCellHtml = it.supplier
+          ? `<strong>${escapeHtml(it.supplier)}</strong><div class="product-clean-sub">Pre-assigned</div>`
+          : `<span class="subtitle" style="font-style:italic;">Unassigned Supplier</span>`;
+
+        const costBadgeHtml = hasEstCost
+          ? `<span class="badge badge-info" style="margin-left:6px;">Est: ${escapeHtml(fmtMoney(it.estCost))}</span>`
+          : "";
+
         return `
           <tr class="plan-pending-row">
             <td>
               <div style="display:flex; align-items:flex-start; gap:8px;">
                 <input type="checkbox" class="plan-chk" ${isChecked ? "checked" : ""} onchange="toggleSelectPlanItem(event, '${b.id}', '${it.id}', this.checked)" title="Select to group into an Operation" />
-                <div>
-                  <input
-                    type="date"
-                    class="plan-date-input"
-                    value="${escapeHtml(toIsoDateInput(it.date))}"
-                    title="Change planned service date"
-                    onclick="event.stopPropagation()"
-                    onchange="updateChecklistItemDate(event, '${b.id}', '${it.id}', this.value)"
-                  /><br/>
-                  <span class="mono subtitle">Planned</span>
-                </div>
+                ${dateCellHtml}
               </div>
             </td>
-            <td><span class="subtitle" style="font-style:italic;">Unassigned Supplier</span></td>
+            <td>${supplierCellHtml}</td>
             <td>
-              <div class="product-clean-title">${escapeHtml(it.service)}</div>
+              <div class="product-clean-title">${escapeHtml(it.service)}${costBadgeHtml}</div>
               ${it.note ? `<div class="product-clean-sub">📝 ${escapeHtml(it.note)}</div>` : ""}
             </td>
             <td><span class="badge badge-danger">Not Booked</span></td>
@@ -1663,6 +2054,7 @@ function renderExpandedBookingBody(b) {
       const isConfirmed = op.Bill_Status === "Supplier Confirmed" || op.Bill_Status === "Traveler Confirmation Sent" || op.Bill_Status === "Trip Ended";
       const resBadge = op.Bill_Status === "Cancelled" ? "badge-danger" : (isConfirmed ? "badge-ok" : "badge-warn");
       const billPayBadge = op.Payment_Status === "Paid" ? "badge-ok" : (op.Payment_Status === "Programmed Payment" ? "badge-info" : "badge-warn");
+      const opCurrency = op.Currency || "USD";
 
       return `
         <tr>
@@ -1672,6 +2064,7 @@ function renderExpandedBookingBody(b) {
           <td><span class="badge ${resBadge}">${escapeHtml(op.Bill_Status || "N/A")}</span></td>
           <td>
             <span class="badge ${billPayBadge}">${escapeHtml(op.Payment_Status || "Awaiting Payment")}</span>
+            ${op.Grand_Total ? `<div class="product-clean-sub"><strong>${escapeHtml(fmtMoney(op.Grand_Total, opCurrency))}</strong></div>` : ""}
             ${op.Expected_Payment_Date ? `<div class="product-clean-sub">Due: ${escapeHtml(fmtDateDisplay(op.Expected_Payment_Date))}</div>` : ""}
           </td>
           <td>
@@ -1687,11 +2080,11 @@ function renderExpandedBookingBody(b) {
         <table>
           <thead>
             <tr>
-              <th>Service Date / ID</th>
+              <th>Service / Check-in &amp; Out</th>
               <th>Supplier</th>
               <th>Service Details &amp; Schedules</th>
               <th>Reservation Status</th>
-              <th>Payment Status</th>
+              <th>Payment &amp; Cost</th>
               <th>Action</th>
             </tr>
           </thead>
