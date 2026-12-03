@@ -174,8 +174,10 @@ async function loadBookings(preferredOwnerId = null) {
   }
 
   const stage = $("filterStage")?.value || "Booking Won";
-  const sinceDate = $("filterSinceDate")?.value || "";
-  const toDate = $("filterToDate")?.value || "";
+  const startWin = $("filterStartDate")?.value || "ALL";
+  const quickRange = startWin !== "ALL" ? getQuickWindowDateRange(startWin) : null;
+  const sinceDate = quickRange ? quickRange.fromIso : ($("filterSinceDate")?.value || "");
+  const toDate = quickRange ? quickRange.toIso : ($("filterToDate")?.value || "");
 
   try {
     const criteriaWithDates = buildDealsCriteria(stage, sinceDate, toDate);
@@ -308,15 +310,22 @@ function applyFilters() {
   const toIso = $("filterToDate")?.value || "";
   const q = ($("searchInput")?.value || "").trim().toLowerCase();
   const isSearching = q.length > 0;
+  const isCustomRange = startWin === "ALL";
 
   STATE.filteredBookings = STATE.bookings.filter((b) => {
     const matchPlat = platform === "ALL" || b.Sales_Platform === platform;
     const bOwnerId = b.Owner?.id || "UNASSIGNED";
     const matchOwner = owner === "ALL" || bOwnerId === owner;
-    const matchDateWin = isSearching ? true : matchesStartDateWindow(b.Trip_Start_Date, startWin);
-    const matchRange = isSearching ? true : matchesDateRange(b.Trip_Start_Date, fromIso, toIso);
+
+    let matchDate = true;
+    if (!isSearching) {
+      matchDate = isCustomRange
+        ? matchesDateRange(b.Trip_Start_Date, fromIso, toIso)
+        : matchesStartDateWindow(b.Trip_Start_Date, startWin);
+    }
+
     const text = `${b.Booking_Number || ""} ${b.Deal_Name || ""} ${b.Contact_Name?.name || ""} ${b.Owner?.name || ""}`.toLowerCase();
-    return matchPlat && matchOwner && matchDateWin && matchRange && text.includes(q);
+    return matchPlat && matchOwner && matchDate && text.includes(q);
   });
 
   renderBookingsAccordion();
