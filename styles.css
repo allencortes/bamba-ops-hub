@@ -928,3 +928,27 @@ tr:hover {
   z-index: 200;
   box-shadow: 0 10px 20px rgba(0, 0, 0, 0.22);
 }
+/* Search Clear (X) Button */
+.search-input-wrap {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}
+.search-input-wrap input {
+  padding-right: 26px;
+}
+.search-clear-btn {
+  position: absolute;
+  right: 7px;
+  background: transparent;
+  border: none;
+  color: #6b7280;
+  font-size: 13px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 2px 4px;
+  line-height: 1;
+}
+.search-clear-btn:hover {
+  color: #111827;
+}
