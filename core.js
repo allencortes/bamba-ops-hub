@@ -72,67 +72,7 @@ function $(id) {
 function setSdkStatusDot(state, tooltip) {
   const statusEl = $("sdkStatus");
   if (!statusEl) return;
-  statusEl.className = `status-dot ${state === "ok" ? "dot-ok" : (state === "danger" ? "dot-danger" : "dot-warn")}`;
-  statusEl.title = tooltip;
-}
-
-function showToast(msg, ms = 3000) {
-  const toast = $("toast");
-  if (!toast) return;
-  toast.textContent = msg;
-  toast.classList.remove("hidden");
-  setTimeout(() => toast.classList.add("hidden"), ms);
-}
-
-window.copyText = function (e, text, label = "Text") {
-  if (e) e.stopPropagation();
-  if (!text || text === "N/A" || text === "-") return;
-  navigator.clipboard.writeText(String(text));
-  showToast(`Copied ${label}: ${text}`);
-};
-
-function fmtMoney(val) {
-  const num = parseFloat(val) || 0;
-  return "$" + num.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
-}
-
-function parseDateSafe(dateVal) {
-  if (!dateVal) return null;
-  const str = String(dateVal).trim();
-  if (!str) return null;
-
-  const isoMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (isoMatch) {
-    const y = parseInt(isoMatch[1], 10);
-    const m = parseInt(isoMatch[2], 10) - 1;
-    const d = parseInt(isoMatch[3], 10);
-    const dt = new Date(y, m, d);
-    return isNaN(dt.getTime()) ? null : dt;
-  }
-
-  const slashMatch = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/);
-  if (slashMatch) {
-    const p1 = parseInt(slashMatch[1], 10);
-    const p2 = parseInt(slashMatch[2], 10);
-    const y = parseInt(slashMatch[3], 10);
-    const m = (p1 > 12 ? p2 : p1) - 1;
-    const d = p1 > 12 ? p1 : p2;
-    const dt = new Date(y, m, d);
-    return isNaN(dt.getTime()) ? null : dt;
-  }
-
-  const parsed = new Date(str);
-  if (isNaN(parsed.getTime())) return null;
-  return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate());
-}
-
-function toIsoDateInput(dateVal) {
-  const dt = parseDateSafe(dateVal);
-  if (!dt) return "";
-  const y = dt.getFullYear();
-  const m = String(dt.getMonth() + 1).padStart(2, "0");
-  const d = String(dt.getDate()).padStart(2, "0");
-  return `${y}-${m}-${d}`;
+  statusEl.className = `status-dot ${state === "ok" ? "dot-ok" : (state === "danger" ? "dot-danger" : "dot-warn")}`; statusEl.title = tooltip; }  function showToast(msg, ms = 3000) { const toast = $("toast"); if (!toast) return; toast.textContent = msg; toast.classList.remove("hidden"); setTimeout(() => toast.classList.add("hidden"), ms); }  window.copyText = function (e, text, label = "Text") { if (e) e.stopPropagation(); if (!text \vert{}\vert{} text === "N/A" \vert{}\vert{} text === "-") return; navigator.clipboard.writeText(String(text)); showToast(`Copied ${label}: ${text}`); };  function fmtMoney(val) { const num = parseFloat(val) \vert{}\vert{} 0; return "$" + num.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 }); }  function parseDateSafe(dateVal) { if (!dateVal) return null; const str = String(dateVal).trim(); if (!str) return null;  const isoMatch = str.match(/^(\d{4})-(\d{2})-(\d{2})/); if (isoMatch) { const y = parseInt(isoMatch[1], 10); const m = parseInt(isoMatch[2], 10) - 1; const d = parseInt(isoMatch[3], 10); const dt = new Date(y, m, d); return isNaN(dt.getTime()) ? null : dt; }  const slashMatch = str.match(/^(\d{1,2})\/(\d{1,2})\/(\d{4})$/); if (slashMatch) { const p1 = parseInt(slashMatch[1], 10); const p2 = parseInt(slashMatch[2], 10); const y = parseInt(slashMatch[3], 10); const m = (p1 > 12 ? p2 : p1) - 1; const d = p1 > 12 ? p1 : p2; const dt = new Date(y, m, d); return isNaN(dt.getTime()) ? null : dt; }  const parsed = new Date(str); if (isNaN(parsed.getTime())) return null; return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate()); }  function toIsoDateInput(dateVal) { const dt = parseDateSafe(dateVal); if (!dt) return ""; const y = dt.getFullYear(); const m = String(dt.getMonth() + 1).padStart(2, "0"); const d = String(dt.getDate()).padStart(2, "0"); return `${y}-${m}-${d}`;
 }
 
 function fmtDateSlashDmy(dateVal) {
@@ -141,54 +81,7 @@ function fmtDateSlashDmy(dateVal) {
   const d = String(dt.getDate()).padStart(2, "0");
   const m = String(dt.getMonth() + 1).padStart(2, "0");
   const y = dt.getFullYear();
-  return `${d}/${m}/${y}`;
-}
-
-function getDefaultDateWindow() {
-  const today = new Date();
-  today.setHours(0, 0, 0, 0);
-  const fromDt = new Date(today.getFullYear(), today.getMonth(), today.getDate());
-  const toDt = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 30);
-  return {
-    fromIso: toIsoDateInput(fromDt),
-    toIso: toIsoDateInput(toDt)
-  };
-}
-
-function fmtDateDisplay(dateVal, fallback = "-") {
-  const dt = parseDateSafe(dateVal);
-  if (!dt) return fallback;
-  return dt.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric",
-    year: "numeric"
-  });
-}
-
-function fmtShortDateNoYear(dateVal) {
-  const dt = parseDateSafe(dateVal);
-  if (!dt) return "";
-  return dt.toLocaleDateString("en-US", {
-    month: "short",
-    day: "numeric"
-  });
-}
-
-function sortBookingsChronologically(list) {
-  return [...list].sort((a, b) => {
-    const da = parseDateSafe(a.Trip_Start_Date);
-    const db = parseDateSafe(b.Trip_Start_Date);
-    if (!da && !db) return 0;
-    if (!da) return 1;
-    if (!db) return -1;
-    return da.getTime() - db.getTime();
-  });
-}
-
-// --- PER-USER FILTER PREFERENCES (localStorage) ---
-function getUserFilterStorageKey() {
-  const uid = STATE.currentUser?.id || STATE.currentUser?.email || "default";
-  return `ops_hub_filters_${uid}`;
+  return `${d}/${m}/${y}`; }  function getDefaultDateWindow() { const today = new Date(); today.setHours(0, 0, 0, 0); const fromDt = new Date(today.getFullYear(), today.getMonth(), today.getDate()); const toDt = new Date(today.getFullYear(), today.getMonth(), today.getDate() + 30); return { fromIso: toIsoDateInput(fromDt), toIso: toIsoDateInput(toDt) }; }  function fmtDateDisplay(dateVal, fallback = "-") { const dt = parseDateSafe(dateVal); if (!dt) return fallback; return dt.toLocaleDateString("en-US", { month: "short", day: "numeric", year: "numeric" }); }  function fmtShortDateNoYear(dateVal) { const dt = parseDateSafe(dateVal); if (!dt) return ""; return dt.toLocaleDateString("en-US", { month: "short", day: "numeric" }); }  function sortBookingsChronologically(list) { return [...list].sort((a, b) => { const da = parseDateSafe(a.Trip_Start_Date); const db = parseDateSafe(b.Trip_Start_Date); if (!da && !db) return 0; if (!da) return 1; if (!db) return -1; return da.getTime() - db.getTime(); }); }  // --- PER-USER FILTER PREFERENCES (localStorage) --- function getUserFilterStorageKey() { const uid = STATE.currentUser?.id \vert{}\vert{} STATE.currentUser?.email \vert{}\vert{} "default"; return `ops_hub_filters_${uid}`;
 }
 
 function saveUserFilterPrefs(customDatesChanged = false) {
@@ -288,11 +181,10 @@ function escapeHtml(str) {
 
 function escapeJsAttr(str) {
   return String(str || "")
-    .replace(/\/g, "\\")
-    .replace(/'/g, "\'")
+    .replace(/\\/g, "\\\\")
+    .replace(/'/g, "\\'")
     .replace(/"/g, "&quot;")
-    .replace(/?
-/g, " ");
+    .replace(/\r?\n/g, " ");
 }
 
 function sanitizeServiceTitle(rawName) {
@@ -329,46 +221,7 @@ function sanitizeNoteHtml(rawHtml) {
 
 window.openDealInCrm = function (e, dealId) {
   if (e) e.stopPropagation();
-  const url = `https://crm.zoho.com/crm/tab/Potentials/${dealId}`;
-  window.open(url, "_blank", "noopener,noreferrer");
-};
-
-window.syncSingleTrip = async function (e, dealId) {
-  if (e) e.stopPropagation();
-  if (!dealId) return;
-
-  showToast("Syncing trip with Zoho CRM...");
-  delete STATE.operationsByDeal[dealId];
-  delete STATE.opsHydratedByDeal[dealId];
-  delete STATE.passengersByDeal[dealId];
-  delete STATE.notesByDeal[dealId];
-  delete STATE.attachmentsByDeal[dealId];
-  delete STATE.dealFullRecord[dealId];
-  delete STATE.checklistByDeal[dealId];
-  delete STATE.opMetaByDeal[dealId];
-
-  renderBookingsAccordion();
-
-  await Promise.all([
-    fetchOperationsForDeal(dealId),
-    fetchPassengersForDeal(dealId),
-    fetchNotesForDeal(dealId),
-    fetchAttachmentsForDeal(dealId),
-    fetchFullDealRecord(dealId)
-  ]);
-
-  autoMatchChecklistWithOperations(dealId);
-  if (STATE.expandedBookingId === dealId) {
-    renderBookingsAccordion();
-  }
-  showToast("Trip data refreshed!");
-};
-
-window.downloadCrmAttachment = async function (e, dealId, attachmentId, fileName) {
-  if (e) e.stopPropagation();
-  try {
-    if (window.ZOHO && ZOHO.CRM && ZOHO.CRM.API && typeof ZOHO.CRM.API.getFile === "function") {
-      showToast(`Downloading ${fileName || "attachment"}...`);
+  const url = `https://crm.zoho.com/crm/tab/Potentials/${dealId}`; window.open(url, "_blank", "noopener,noreferrer"); };  window.syncSingleTrip = async function (e, dealId) { if (e) e.stopPropagation(); if (!dealId) return;  showToast("Syncing trip with Zoho CRM..."); delete STATE.operationsByDeal[dealId]; delete STATE.opsHydratedByDeal[dealId]; delete STATE.passengersByDeal[dealId]; delete STATE.notesByDeal[dealId]; delete STATE.attachmentsByDeal[dealId]; delete STATE.dealFullRecord[dealId]; delete STATE.checklistByDeal[dealId]; delete STATE.opMetaByDeal[dealId];  renderBookingsAccordion();  await Promise.all([ fetchOperationsForDeal(dealId), fetchPassengersForDeal(dealId), fetchNotesForDeal(dealId), fetchAttachmentsForDeal(dealId), fetchFullDealRecord(dealId) ]);  autoMatchChecklistWithOperations(dealId); if (STATE.expandedBookingId === dealId) { renderBookingsAccordion(); } showToast("Trip data refreshed!"); };  window.downloadCrmAttachment = async function (e, dealId, attachmentId, fileName) { if (e) e.stopPropagation(); try { if (window.ZOHO && ZOHO.CRM && ZOHO.CRM.API && typeof ZOHO.CRM.API.getFile === "function") { showToast(`Downloading ${fileName || "attachment"}...`);
       const fileRes = await ZOHO.CRM.API.getFile({ id: attachmentId });
       if (fileRes instanceof Blob) {
         const blobUrl = URL.createObjectURL(fileRes);
@@ -411,8 +264,7 @@ function parseCleanProductDetails(rawText) {
   if (!rawText) return { title: "No service details", meta: "", items: [] };
 
   const lines = String(rawText)
-    .split(/?
-/)
+    .split(/\r?\n/)
     .map((l) => l.trim())
     .filter(Boolean);
 
@@ -425,7 +277,7 @@ function parseCleanProductDetails(rawText) {
       paxInfo = paxMatch[1].toUpperCase();
     }
     clean = clean.replace(/\s*\|\s*[a-f0-9]{15,}:.*$/i, "");
-    clean = clean.replace(/null/gi, "").replace(/\s{2,}/g, " ").trim();
+    clean = clean.replace(/ null /gi, "").replace(/\s{2,}/g, " ").trim();
 
     const parts = clean
       .split(/\s+•\s+/)
@@ -458,60 +310,14 @@ function buildSupplierPassengerDetailsText(dealId) {
       const diet = (p.Dietary_Requirements || "n/a").trim();
       const phone = (p.Passenger_Phone || "n/a").trim();
       const mobile = (p.Passenger_Mobile || "n/a").trim();
-      return `${idx + 1}. Name: ${name} - DOB: ${dob} - Nationality: ${nationality} - Passport No: ${passport} - Dietary Requirements: ${diet} - Phone: ${phone} - Mobile: ${mobile}`;
-    }).join("
-");
+      return `${idx + 1}. Name:${name} - DOB: ${dob} - Nationality:${nationality} - Passport No: ${passport} - Dietary Requirements:${diet} - Phone: ${phone} - Mobile:${mobile}`;
+    }).join("\n");
   }
 
   const leadName = (full?.Contact_Name?.name || "n/a").trim();
   const leadPhone = (full?.Phone || "n/a").trim();
-  return `1. Name: ${leadName} - DOB: n/a - Nationality: n/a - Passport No: n/a - Dietary Requirements: n/a - Phone: ${leadPhone} - Mobile: ${leadPhone}`;
-}
-
-// --- DEDICATED OPS HUB SYSTEM DATA FIELDS ON DEALS ---
-function serializeChecklistData(items) {
-  if (!Array.isArray(items) || !items.length) return "";
-  return items.map((item) => {
-    const mark = item.done ? "[x]" : "[ ]";
-    const datePart = item.date ? `${item.date} | ` : "";
-    const notePart = item.note ? ` — Note: ${item.note}` : "";
-    return `${mark} ${datePart}${item.service}${notePart}`;
-  }).join("
-");
-}
-
-function parseChecklistContent(rawContent) {
-  if (!rawContent) return [];
-  const lines = String(rawContent)
-    .split(/?
-/)
-    .map((l) => l.trim())
-    .filter((l) => /^\[(x| )\]/i.test(l));
-
-  return lines.map((line, idx) => {
-    const done = /^\[x\]/i.test(line);
-    let rest = line.replace(/^\[(x| )\]\s*/i, "").trim();
-
-    let note = "";
-    const noteMatch = rest.match(/\s+—\s+Note:\s*(.+)$/i);
-    if (noteMatch) {
-      note = noteMatch[1].trim();
-      rest = rest.slice(0, noteMatch.index).trim();
-    }
-
-    let date = "";
-    let service = rest;
-    const pipeIdx = rest.indexOf("|");
-    if (pipeIdx > -1) {
-      const possibleDate = rest.slice(0, pipeIdx).trim();
-      if (parseDateSafe(possibleDate)) {
-        date = toIsoDateInput(possibleDate);
-        service = rest.slice(pipeIdx + 1).trim();
-      }
-    }
-
-    return {
-      id: `chk_${Date.now()}_${idx}_${Math.floor(Math.random() * 1000)}`,
+  return `1. Name: ${leadName} - DOB: n/a - Nationality: n/a - Passport No: n/a - Dietary Requirements: n/a - Phone:${leadPhone} - Mobile: ${leadPhone}`; }  // --- DEDICATED OPS HUB SYSTEM DATA FIELDS ON DEALS --- function serializeChecklistData(items) { if (!Array.isArray(items) \vert{}\vert{} !items.length) return ""; return items.map((item) => { const mark = item.done ? "[x]" : "[ ]"; const datePart = item.date ? `${item.date} | ` : "";
+    const notePart = item.note ? ` — Note: ${item.note}` : ""; return `${mark} ${datePart}${item.service}${notePart}`; }).join("\n"); }  function parseChecklistContent(rawContent) { if (!rawContent) return []; const lines = String(rawContent) .split(/\r?\n/) .map((l) => l.trim()) .filter((l) => /^\[(x\vert{} )\]/i.test(l));  return lines.map((line, idx) => { const done = /^\[x\]/i.test(line); let rest = line.replace(/^\[(x\vert{} )\]\s*/i, "").trim();  let note = ""; const noteMatch = rest.match(/\s+—\s+Note:\s*(.+)$/i); if (noteMatch) { note = noteMatch[1].trim(); rest = rest.slice(0, noteMatch.index).trim(); }  let date = ""; let service = rest; const pipeIdx = rest.indexOf("\vert{}"); if (pipeIdx > -1) { const possibleDate = rest.slice(0, pipeIdx).trim(); if (parseDateSafe(possibleDate)) { date = toIsoDateInput(possibleDate); service = rest.slice(pipeIdx + 1).trim(); } }  return { id: `chk_${Date.now()}_${idx}_${Math.floor(Math.random() * 1000)}`,
       date,
       service: service || "Service",
       note,
@@ -791,62 +597,12 @@ function bindEvents() {
       btn.classList.add("active");
 
       document.querySelectorAll(".tab-view").forEach((view) => view.classList.add("hidden"));
-      const targetView = $(`tab-${target}`);
-      if (targetView) targetView.classList.remove("hidden");
+      const targetView = $(`tab-${target}`); if (targetView) targetView.classList.remove("hidden");  if (target === "finance") renderFinanceOverview(); }); });  // Load Services Modal events if ($("closeLoadServicesModal")) $("closeLoadServicesModal").onclick = () => toggleModal("loadServicesModal", false); if ($("cancelLoadServices")) $("cancelLoadServices").onclick = () => toggleModal("loadServicesModal", false); if ($("btnModeText")) $("btnModeText").onclick = () => setLoadServicesMode("TEXT"); if ($("btnModeCsv")) $("btnModeCsv").onclick = () => setLoadServicesMode("CSV"); if ($("btnDownloadServicesTemplate")) $("btnDownloadServicesTemplate").onclick = downloadServicesCsvTemplate; if ($("btnPreviewServices")) $("btnPreviewServices").onclick = previewParsedServices; if ($("servicesCsvFile")) $("servicesCsvFile").onchange = previewParsedServices; if ($("submitLoadServices")) $("submitLoadServices").onclick = submitLoadedServicesChecklist;  // Bulk Operations Modal events if ($("closeBulkModal")) $("closeBulkModal").onclick = () => toggleModal("bulkModal", false); if ($("cancelBulk")) $("cancelBulk").onclick = () => toggleModal("bulkModal", false); if ($("btnAddRow")) $("btnAddRow").onclick = () => addBulkRow(); if ($("submitBulk")) $("submitBulk").onclick = submitBulkOperations;  // Pay & Schedule Modal events if ($("closePayModal")) $("closePayModal").onclick = () => toggleModal("payModal", false); if ($("cancelPay")) $("cancelPay").onclick = () => toggleModal("payModal", false); if ($("btnCopyPayRef")) { $("btnCopyPayRef").onclick = (e) => { const refText = $("payOpName")?.textContent \vert{}\vert{} ""; window.copyText(e, refText, "Reference"); }; } if ($("btnRefreshOpManifest")) { $("btnRefreshOpManifest").onclick = async () => { const dealId = STATE.expandedBookingId; if (!dealId) return; if (!STATE.passengersByDeal[dealId]) { await fetchPassengersForDeal(dealId); } if ($("payPassengerDetails")) { $("payPassengerDetails").value = buildSupplierPassengerDetailsText(dealId); } showToast("Passenger manifest refreshed from Booking!"); }; } if ($("payActionType")) { $("payActionType").onchange = (e) => { const val = e.target.value; $("scheduledFields")?.classList.toggle("hidden", val !== "SCHEDULED"); $("paidNowFields")?.classList.toggle("hidden", val !== "PAID_NOW"); }; } if ($("submitPay")) $("submitPay").onclick = submitOperationUpdate; }  function toggleModal(id, show) { const el = $(id); if (el) el.classList.toggle("hidden", !show); } ```  ---  ### 2. `bookings.js` (completo y limpio)  ```javascript // OPS Hub v2.1 — bookings.js: Deals Loading, Filtering, Accordion Rendering, Passengers, Notes, Checklist & Finance function buildDealsCriteria(stage, sinceDate, toDate) { const parts = [`(Stage:equals:${stage})`];
 
-      if (target === "finance") renderFinanceOverview();
-    });
-  });
-
-  // Load Services Modal events
-  if ($("closeLoadServicesModal")) $("closeLoadServicesModal").onclick = () => toggleModal("loadServicesModal", false);
-  if ($("cancelLoadServices")) $("cancelLoadServices").onclick = () => toggleModal("loadServicesModal", false);
-  if ($("btnModeText")) $("btnModeText").onclick = () => setLoadServicesMode("TEXT");
-  if ($("btnModeCsv")) $("btnModeCsv").onclick = () => setLoadServicesMode("CSV");
-  if ($("btnDownloadServicesTemplate")) $("btnDownloadServicesTemplate").onclick = downloadServicesCsvTemplate;
-  if ($("btnPreviewServices")) $("btnPreviewServices").onclick = previewParsedServices;
-  if ($("servicesCsvFile")) $("servicesCsvFile").onchange = previewParsedServices;
-  if ($("submitLoadServices")) $("submitLoadServices").onclick = submitLoadedServicesChecklist;
-
-  // Bulk Operations Modal events
-  if ($("closeBulkModal")) $("closeBulkModal").onclick = () => toggleModal("bulkModal", false);
-  if ($("cancelBulk")) $("cancelBulk").onclick = () => toggleModal("bulkModal", false);
-  if ($("btnAddRow")) $("btnAddRow").onclick = () => addBulkRow();
-  if ($("submitBulk")) $("submitBulk").onclick = submitBulkOperations;
-
-  // Pay & Schedule Modal events
-  if ($("closePayModal")) $("closePayModal").onclick = () => toggleModal("payModal", false);
-  if ($("cancelPay")) $("cancelPay").onclick = () => toggleModal("payModal", false);
-  if ($("btnCopyPayRef")) {
-    $("btnCopyPayRef").onclick = (e) => {
-      const refText = $("payOpName")?.textContent || "";
-      window.copyText(e, refText, "Reference");
-    };
-  }
-  if ($("btnRefreshOpManifest")) {
-    $("btnRefreshOpManifest").onclick = async () => {
-      const dealId = STATE.expandedBookingId;
-      if (!dealId) return;
-      if (!STATE.passengersByDeal[dealId]) {
-        await fetchPassengersForDeal(dealId);
-      }
-      if ($("payPassengerDetails")) {
-        $("payPassengerDetails").value = buildSupplierPassengerDetailsText(dealId);
-      }
-      showToast("Passenger manifest refreshed from Booking!");
-    };
-  }
-  if ($("payActionType")) {
-    $("payActionType").onchange = (e) => {
-      const val = e.target.value;
-      $("scheduledFields")?.classList.toggle("hidden", val !== "SCHEDULED");
-      $("paidNowFields")?.classList.toggle("hidden", val !== "PAID_NOW");
-    };
-  }
-  if ($("submitPay")) $("submitPay").onclick = submitOperationUpdate;
-}
-
-function toggleModal(id, show) {
-  const el = $(id);
-  if (el) el.classList.toggle("hidden", !show);
-}
+  if (sinceDate) {
+    const cutoffDt = parseDateSafe(sinceDate);
+    const dayBeforeDt = cutoffDt
+      ? new Date(cutoffDt.getFullYear(), cutoffDt.getMonth(), cutoffDt.getDate() - 1)
+      : null;
+    const dayBeforeIso = dayBeforeDt ? toIsoDateInput(dayBeforeDt) : sinceDate;
+    parts.push(`(Trip_Start_Date:greater
