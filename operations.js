@@ -1,4 +1,4 @@
-// OPS Hub v2.1 — operations.js: Catalogs, Progress, Checklist Matching, Bulk Creation & Manage/Pay Modal
+// OPS Hub v2.2 — operations.js: Catalogs, Progress, Checklist Matching, Bulk Creation (with Currency) & Manage/Pay Modal
 
 function restoreCachedCatalogs() {
   try {
@@ -59,7 +59,8 @@ async function ensureCatalogsLoaded() {
       STATE.vendors = vendorsRaw
         .map((v) => ({
           id: v.id,
-          name: (v.Vendor_Name || v.Name || "").trim()
+          name: (v.Vendor_Name || v.Name || "").trim(),
+          currency: (v.Currency || "").trim()
         }))
         .filter((v) => v.id && v.name)
         .sort((a, b) => a.name.localeCompare(b.name));
@@ -70,6 +71,7 @@ async function ensureCatalogsLoaded() {
           name: (p.Product_Name || p.Name || "").trim(),
           code: (p.Product_Code || "").trim(),
           unitPrice: parseFloat(p.Unit_Price) || 0,
+          currency: (p.Trip_Local_Currency || "").trim(),
           vendorId: p.Vendor_Name?.id || ""
         }))
         .filter((p) => p.id && p.name)
@@ -118,7 +120,7 @@ function getOperationServiceLines(op) {
       );
       const timeVal = (row.Start_Time || row.Schedule || row.Time || "").trim();
       const paxVal = parseInt(row.Qty ?? row.Quantity ?? row.Pax ?? row.No_of_Pax, 10) || 0;
-      const lineTotal = parseFloat(row.Total || row.Net_Total || row.List_Price) || 0;
+      const lineTotal = parseFloat(row.Amount || row.Total || row.Net_Total || row.List_Price) || 0;
 
       return {
         key: row.id || `idx_${idx}`,
@@ -387,7 +389,7 @@ function computeOperationsProgress(opsList, dealId) {
   };
 }
 
-// --- BULK OPERATIONS CREATION MODAL (GROUPED BY SUPPLIER & PAYMENT FLOW) ---
+// --- BULK OPERATIONS CREATION MODAL (GROUPED BY SUPPLIER, CURRENCY & PAYMENT FLOW) ---
 window.openBulkModal = async function (dealId, prefillRows = null) {
   const b = STATE.dealFullRecord[dealId] || STATE.bookings.find((item) => item.id === dealId);
   if (!b) return;
@@ -406,7 +408,7 @@ window.openBulkModal = async function (dealId, prefillRows = null) {
 
   const tbody = $("bulkTbody");
   if (tbody) {
-    tbody.innerHTML = `<tr><td colspan="9" class="empty-state" style="padding:14px;">Loading Suppliers &amp; Products catalog...</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="10" class="empty-state" style="padding:14px;">Loading Suppliers &amp; Products catalog...</td></tr>`;
   }
   toggleModal("bulkModal", true);
 
@@ -418,20 +420,28 @@ window.openBulkModal = async function (dealId, prefillRows = null) {
   if (tbody) tbody.innerHTML = "";
   const defaultDate = toIsoDateInput(b.Trip_Start_Date);
   const defaultPax = parseInt(b.Number_of_Passengers, 10) || 1;
+  const defaultCurrency = ACTIVE_CURRENCIES.includes(b.Trip_Local_Currency)
+    ? b.Trip_Local_Currency
+    : (ACTIVE_CURRENCIES.includes(b.Currency) ? b.Currency : "USD");
 
   if (Array.isArray(prefillRows) && prefillRows.length > 0) {
     prefillRows.forEach((row) => {
       addBulkRow({
         date: row.date || defaultDate,
+        checkOutDate: row.checkOutDate || "",
         serviceName: row.serviceName || "",
-        pax: defaultPax
+        supplierName: row.supplierName || "",
+        estCost: row.estCost || "",
+        pax: defaultPax,
+        currency: defaultCurrency
       });
     });
   } else {
     addBulkRow({
       date: defaultDate,
       serviceName: "",
-      pax: defaultPax
+      pax: defaultPax,
+      currency: defaultCurrency
     });
   }
 };
@@ -447,6 +457,17 @@ function findBestProductMatch(serviceName) {
   );
 }
 
+function findBestVendorMatch(supplierName) {
+  if (!supplierName || !STATE.vendors.length) return null;
+  const norm = normalizeMatchText(supplierName);
+  if (!norm) return null;
+  return (
+    STATE.vendors.find((v) => normalizeMatchText(v.name) === norm) ||
+    STATE.vendors.find((v) => normalizeMatchText(v.name).includes(norm) || norm.includes(normalizeMatchText(v.name))) ||
+    null
+  );
+}
+
 function addBulkRow(prefill = {}) {
   const tbody = $("bulkTbody");
   if (!tbody) return;
@@ -457,12 +478,29 @@ function addBulkRow(prefill = {}) {
   const defaultPax = prefill.pax || parseInt(b?.Number_of_Passengers, 10) || 1;
 
   const matchedProd = findBestProductMatch(prefill.serviceName);
-  const matchedVendorId = prefill.vendorId || matchedProd?.vendorId || "";
+  const matchedVendorByName = findBestVendorMatch(prefill.supplierName);
+  const matchedVendorId = prefill.vendorId || matchedVendorByName?.id || matchedProd?.vendorId || "";
+  const vendorObj = STATE.vendors.find((v) => v.id === matchedVendorId);
+
+  const initialCurrency = ACTIVE_CURRENCIES.includes(prefill.currency)
+    ? prefill.currency
+    : (ACTIVE_CURRENCIES.includes(vendorObj?.currency)
+      ? vendorObj.currency
+      : (ACTIVE_CURRENCIES.includes(matchedProd?.currency) ? matchedProd.currency : "USD"));
+
+  const initialCost = (prefill.estCost !== undefined && prefill.estCost !== "" && !isNaN(parseFloat(prefill.estCost)))
+    ? parseFloat(prefill.estCost)
+    : (matchedProd ? matchedProd.unitPrice : 0);
+
+  const nights = calcHotelNights(defaultDate, prefill.checkOutDate);
+  const initialSchedule = nights
+    ? `Check-out: ${fmtShortDateNoYear(prefill.checkOutDate)} (${nights}n)`
+    : "";
 
   const vendorOptions = [
     `<option value="">-- Select Supplier --</option>`,
     ...STATE.vendors.map(
-      (v) => `<option value="${v.id}" ${v.id === matchedVendorId ? "selected" : ""}>${escapeHtml(v.name)}</option>`
+      (v) => `<option value="${v.id}" data-currency="${escapeHtml(v.currency || "")}" ${v.id === matchedVendorId ? "selected" : ""}>${escapeHtml(v.name)}</option>`
     )
   ].join("");
 
@@ -470,48 +508,57 @@ function addBulkRow(prefill = {}) {
     `<option value="">-- Select Product --</option>`,
     ...STATE.products.map(
       (p) =>
-        `<option value="${p.id}" data-price="${p.unitPrice}" data-vendor="${p.vendorId}" ${
+        `<option value="${p.id}" data-price="${p.unitPrice}" data-currency="${escapeHtml(p.currency || "")}" data-vendor="${p.vendorId}" ${
           matchedProd && p.id === matchedProd.id ? "selected" : ""
         }>${escapeHtml(p.name)}</option>`
     )
   ].join("");
 
+  const currencyOptions = ACTIVE_CURRENCIES.map(
+    (cur) => `<option value="${cur}" ${cur === initialCurrency ? "selected" : ""}>${cur}</option>`
+  ).join("");
+
   const tr = document.createElement("tr");
   tr.className = "bulk-op-row";
   tr.innerHTML = `
     <td>
-      <input type="date" class="b-date" value="${escapeHtml(defaultDate)}" style="width:128px; padding:5px 6px; font-size:12px;" />
+      <input type="date" class="b-date" value="${escapeHtml(defaultDate)}" style="width:124px; padding:5px 6px; font-size:12px;" />
     </td>
     <td>
-      <input type="text" class="b-time" placeholder="e.g. 08:30 AM" style="width:105px; padding:5px 6px; font-size:12px;" />
+      <input type="text" class="b-time" value="${escapeHtml(initialSchedule)}" placeholder="e.g. 08:30 AM" style="width:110px; padding:5px 6px; font-size:12px;" />
     </td>
     <td>
-      <select class="b-vendor" style="width:170px; padding:5px 6px; font-size:12px;">
+      <select class="b-vendor" style="width:160px; padding:5px 6px; font-size:12px;">
         ${vendorOptions}
       </select>
     </td>
     <td>
-      <select class="b-product" style="width:190px; padding:5px 6px; font-size:12px; margin-bottom:4px;">
+      <select class="b-product" style="width:180px; padding:5px 6px; font-size:12px; margin-bottom:4px;">
         ${productOptions}
       </select>
-      <input type="text" class="b-custom-service" value="${escapeHtml(prefill.serviceName || "")}" placeholder="Custom / override service name..." style="width:190px; padding:4px 6px; font-size:11.5px;" />
+      <input type="text" class="b-custom-service" value="${escapeHtml(prefill.serviceName || "")}" placeholder="Custom / override service name..." style="width:180px; padding:4px 6px; font-size:11.5px;" />
     </td>
     <td>
-      <input type="number" class="b-pax" min="1" value="${defaultPax}" style="width:58px; padding:5px 6px; font-size:12px;" />
+      <input type="number" class="b-pax" min="1" value="${defaultPax}" style="width:54px; padding:5px 6px; font-size:12px;" />
     </td>
     <td>
-      <input type="number" class="b-cost" step="0.01" min="0" value="${matchedProd ? matchedProd.unitPrice : 0}" style="width:82px; padding:5px 6px; font-size:12px;" />
+      <select class="b-currency" style="width:74px; padding:5px 4px; font-size:12px; font-weight:600;">
+        ${currencyOptions}
+      </select>
     </td>
     <td>
-      <select class="b-pay-flow" style="width:140px; padding:5px 6px; font-size:12px;">
+      <input type="number" class="b-cost" step="0.01" min="0" value="${initialCost}" style="width:80px; padding:5px 6px; font-size:12px;" />
+    </td>
+    <td>
+      <select class="b-pay-flow" style="width:136px; padding:5px 6px; font-size:12px;">
         <option value="AWAITING">Awaiting Payment</option>
         <option value="SCHEDULED">Programmed Payment</option>
         <option value="PAID_NOW">Paid Now (Books)</option>
       </select>
     </td>
     <td>
-      <input type="date" class="b-pay-date hidden" value="${escapeHtml(defaultDate)}" style="width:125px; padding:4px 6px; font-size:11.5px; margin-bottom:4px;" />
-      <select class="b-pay-account hidden" style="width:145px; padding:4px 6px; font-size:11.5px;">
+      <input type="date" class="b-pay-date hidden" value="${escapeHtml(defaultDate)}" style="width:122px; padding:4px 6px; font-size:11.5px; margin-bottom:4px;" />
+      <select class="b-pay-account hidden" style="width:140px; padding:4px 6px; font-size:11.5px;">
         ${BOOKS_ACCOUNTS.map((acc) => `<option value="${acc}">${acc}</option>`).join("")}
       </select>
       <span class="subtitle b-pay-placeholder" style="font-size:11px;">On invoice</span>
@@ -523,12 +570,21 @@ function addBulkRow(prefill = {}) {
 
   const prodSelect = tr.querySelector(".b-product");
   const vendorSelect = tr.querySelector(".b-vendor");
+  const currencySelect = tr.querySelector(".b-currency");
   const costInput = tr.querySelector(".b-cost");
   const customInput = tr.querySelector(".b-custom-service");
   const flowSelect = tr.querySelector(".b-pay-flow");
   const payDateInput = tr.querySelector(".b-pay-date");
   const payAccSelect = tr.querySelector(".b-pay-account");
   const payPlaceholder = tr.querySelector(".b-pay-placeholder");
+
+  vendorSelect.addEventListener("change", () => {
+    const vOpt = vendorSelect.options[vendorSelect.selectedIndex];
+    const vCur = vOpt?.dataset?.currency || "";
+    if (vCur && ACTIVE_CURRENCIES.includes(vCur)) {
+      currencySelect.value = vCur;
+    }
+  });
 
   prodSelect.addEventListener("change", () => {
     const opt = prodSelect.options[prodSelect.selectedIndex];
@@ -538,6 +594,10 @@ function addBulkRow(prefill = {}) {
     if (!customInput.value.trim()) customInput.value = opt.textContent.trim();
     if (opt.dataset.vendor && !vendorSelect.value) {
       vendorSelect.value = opt.dataset.vendor;
+    }
+    const pCur = opt.dataset.currency || "";
+    if (pCur && ACTIVE_CURRENCIES.includes(pCur)) {
+      currencySelect.value = pCur;
     }
   });
 
@@ -576,6 +636,7 @@ async function submitBulkOperations() {
     const customService = (tr.querySelector(".b-custom-service")?.value || "").trim();
     const finalServiceName = customService || productLabel || "Service";
     const pax = Math.max(1, parseInt(tr.querySelector(".b-pax")?.value, 10) || 1);
+    const currencyCode = tr.querySelector(".b-currency")?.value || "USD";
     const costPp = parseFloat(tr.querySelector(".b-cost")?.value) || 0;
     const payFlow = tr.querySelector(".b-pay-flow")?.value || "AWAITING";
     const payDate = tr.querySelector(".b-pay-date")?.value || "";
@@ -594,6 +655,7 @@ async function submitBulkOperations() {
       productId,
       serviceName: finalServiceName,
       pax,
+      currency: currencyCode,
       costPp,
       lineTotal: Number((pax * costPp).toFixed(2)),
       payFlow,
@@ -602,10 +664,10 @@ async function submitBulkOperations() {
     });
   }
 
-  // Group rows sharing identical Supplier + Payment Flow + Pay Date + Pay Account into one Operation (Bill)
+  // Group rows sharing identical Supplier + Currency + Payment Flow + Pay Date + Pay Account into one Operation (Bill)
   const groupsMap = new Map();
   parsedRows.forEach((row) => {
-    const groupKey = `${row.vendorId}__${row.payFlow}__${row.payDate}__${row.payAccount}`;
+    const groupKey = `${row.vendorId}__${row.currency}__${row.payFlow}__${row.payDate}__${row.payAccount}`;
     if (!groupsMap.has(groupKey)) {
       groupsMap.set(groupKey, []);
     }
@@ -625,7 +687,6 @@ async function submitBulkOperations() {
     const first = rows[0];
     const sortedDates = rows.map((r) => r.date).filter(Boolean).sort();
     const earliestDate = sortedDates[0] || toIsoDateInput(b.Trip_Start_Date) || null;
-    const maxPax = rows.reduce((m, r) => Math.max(m, r.pax), 1);
 
     const productDetailsPayload = rows.map((r) => {
       const itemObj = {
@@ -645,11 +706,11 @@ async function submitBulkOperations() {
       Booking_Number: bkNum || null,
       Sales_Platform: b.Sales_Platform || "Bamba Travel",
       Supplier_Vendor_Name: first.vendorId,
+      Currency: first.currency || "USD",
       Bill_Date: earliestDate,
       Bill_Status: "Supplier Confirmation Awaited",
       Payment_Status: "Awaiting Payment",
       Group_Departure_Operation: isGroupDeparture,
-      Number_of_Passengers: maxPax,
       Passenger_Details: manifestText,
       Accommodation_Pick_up_Point: b.Accommodation_Pick_up_Point || "",
       Flight_Details: b.Flight_Details || "",
