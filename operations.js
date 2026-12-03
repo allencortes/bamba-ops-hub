@@ -709,12 +709,8 @@ window.openPayModal = async function (dealId, opId) {
 
   if ($("payOpId")) $("payOpId").value = opId;
   if ($("payOpName")) {
-    const refParts = [
-      b?.Booking_Number ? `#${b.Booking_Number}` : "",
-      op.Bill_Number || op.Subject || "",
-      op.Supplier_Vendor_Name?.name || ""
-    ].filter(Boolean);
-    $("payOpName").textContent = refParts.join(" · ");
+    const booksRef = op.Bill_Number || op.Books_Bill_Number || op.Books_Bill_ID || op.id || "";
+    $("payOpName").textContent = booksRef;
   }
 
   if ($("payResStatus")) {
