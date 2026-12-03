@@ -1,13 +1,20 @@
-// OPS Hub v2.1 — core.js: Constants, State, Utilities, Persistence Helpers & Bootloader
+// OPS Hub v2.2 — core.js: Constants, State, Utilities, Persistence Helpers & Bootloader
 const CHECKLIST_FIELD_API = "OPS_Service_Checklist_Data";
 const OP_NOTES_FIELD_API = "OPS_Operations_Notes_Data";
 const MANAGEMENT_PROFILES = ["administrator", "management"];
 const MANAGEMENT_ROLES = ["manager", "management", "ceo", "director"];
 const MANAGEMENT_EMAILS = ["allen@bambatravel.com"];
-const CATALOG_CACHE_KEY = "ops_hub_catalogs_v1";
+const CATALOG_CACHE_KEY = "ops_hub_catalogs_v2";
 const CATALOG_TTL_MS = 12 * 60 * 60 * 1000;
 const USERS_SESSION_KEY = "ops_hub_active_users_v1";
 const USERS_TTL_MS = 2 * 60 * 60 * 1000;
+
+const ACTIVE_CURRENCIES = [
+  "USD", "MXN", "EUR", "PEN", "BRL", "GBP", "CAD", "AUD",
+  "ARS", "BOB", "CLP", "COP", "CRC", "FJD", "GTQ", "IDR",
+  "INR", "ISK", "JPY", "KRW", "MYR", "NZD", "SAR", "SGD",
+  "THB", "UYU", "VND", "ZAR"
+];
 
 const OPERATIONS_STAGES = [
   "Nothing is booked",
@@ -28,6 +35,8 @@ const STATE = {
   loadServicesDealId: null,
   loadServicesMode: "TEXT",
   parsedPreviewServices: [],
+  importPaxDealId: null,
+  parsedImportPassengers: [],
   pendingChecklistItemIds: [],
   selectedPlanItemsByDeal: {},
   editingOpRecord: null,
@@ -91,9 +100,12 @@ window.copyText = function (e, text, label = "Text") {
   showToast(`Copied ${label}: ${text}`);
 };
 
-function fmtMoney(val) {
+function fmtMoney(val, currencyCode = "USD") {
   const num = parseFloat(val) || 0;
-  return "$" + num.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  const code = (currencyCode || "USD").trim().toUpperCase();
+  const formatted = num.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  if (code === "USD") return `$${formatted}`;
+  return `${code} ${formatted}`;
 }
 
 function parseDateSafe(dateVal) {
@@ -142,6 +154,20 @@ function fmtDateSlashDmy(dateVal) {
   const m = String(dt.getMonth() + 1).padStart(2, "0");
   const y = dt.getFullYear();
   return `${d}/${m}/${y}`;
+}
+
+function calcHotelNights(checkInIso, checkOutIso) {
+  const d1 = parseDateSafe(checkInIso);
+  const d2 = parseDateSafe(checkOutIso);
+  if (!d1 || !d2) return null;
+  const diff = Math.round((d2.getTime() - d1.getTime()) / (1000 * 60 * 60 * 24));
+  return diff > 0 ? diff : null;
+}
+
+function isHotelService(serviceName, checkOutDate = "") {
+  if (checkOutDate && parseDateSafe(checkOutDate)) return true;
+  const s = String(serviceName || "").toLowerCase();
+  return /\b(hotel|hostel|lodge|resort|inn|suites|boutique|camp|glamping|accommodation|alojamiento|hospedaje|posada|hacienda|villa|airbnb|stay)\b/i.test(s);
 }
 
 function getDefaultDateWindow() {
@@ -399,6 +425,21 @@ window.syncSingleTrip = async function (e, dealId) {
   showToast("Trip data refreshed!");
 };
 
+async function uploadFileToDealAttachment(dealId, file) {
+  if (!dealId || !file) throw new Error("Missing Deal ID or file.");
+  if (!window.ZOHO?.CRM?.API?.uploadFile) {
+    throw new Error("Zoho CRM uploadFile API unavailable in this widget version.");
+  }
+  return await ZOHO.CRM.API.uploadFile({
+    Entity: "Deals",
+    RecordID: dealId,
+    File: {
+      Name: file.name,
+      Content: file
+    }
+  });
+}
+
 window.downloadCrmAttachment = async function (e, dealId, attachmentId, fileName) {
   if (e) e.stopPropagation();
   try {
@@ -488,10 +529,10 @@ function buildSupplierPassengerDetailsText(dealId) {
       const name = (p.Name || "n/a").trim();
       const dob = p.Date_of_Birth ? fmtDateSlashDmy(p.Date_of_Birth) : "n/a";
       const nationality = (p.Country || "n/a").trim();
-      const passport = (p.Passport_Number || "n/a").trim();
+      const passport = (p.Passport_No || p.Passport_Number || "n/a").trim();
       const diet = (p.Dietary_Requirements || "n/a").trim();
       const phone = (p.Passenger_Phone || "n/a").trim();
-      const mobile = (p.Passenger_Mobile || "n/a").trim();
+      const mobile = (p.Mobile || p.Passenger_Mobile || "n/a").trim();
       return `${idx + 1}. Name: ${name} - DOB: ${dob} - Nationality: ${nationality} - Passport No: ${passport} - Dietary Requirements: ${diet} - Phone: ${phone} - Mobile: ${mobile}`;
     }).join("\n");
   }
@@ -507,8 +548,15 @@ function serializeChecklistData(items) {
   return items.map((item) => {
     const mark = item.done ? "[x]" : "[ ]";
     const datePart = item.date ? `${item.date} | ` : "";
+    const metaTags = [];
+    if (item.checkOutDate) metaTags.push(`Out:${item.checkOutDate}`);
+    if (item.supplier) metaTags.push(`Sup:${item.supplier}`);
+    if (item.estCost !== undefined && item.estCost !== null && item.estCost !== "" && !isNaN(parseFloat(item.estCost))) {
+      metaTags.push(`Cost:${parseFloat(item.estCost)}`);
+    }
+    const metaBlock = metaTags.length ? ` [${metaTags.join(" ; ")}]` : "";
     const notePart = item.note ? ` — Note: ${item.note}` : "";
-    return `${mark} ${datePart}${item.service}${notePart}`;
+    return `${mark} ${datePart}${item.service}${metaBlock}${notePart}`;
   }).join("\n");
 }
 
@@ -530,6 +578,21 @@ function parseChecklistContent(rawContent) {
       rest = rest.slice(0, noteMatch.index).trim();
     }
 
+    let checkOutDate = "";
+    let supplier = "";
+    let estCost = "";
+
+    const metaMatch = rest.match(/\s+\[([^\]]+)\]\s*$/);
+    if (metaMatch) {
+      const inner = metaMatch[1];
+      rest = rest.slice(0, metaMatch.index).trim();
+      inner.split(/\s*;\s*/).forEach((part) => {
+        if (/^Out:/i.test(part)) checkOutDate = toIsoDateInput(part.slice(4).trim());
+        else if (/^Sup:/i.test(part)) supplier = part.slice(4).trim();
+        else if (/^Cost:/i.test(part)) estCost = part.slice(5).trim();
+      });
+    }
+
     let date = "";
     let service = rest;
     const pipeIdx = rest.indexOf("|");
@@ -544,7 +607,10 @@ function parseChecklistContent(rawContent) {
     return {
       id: `chk_${Date.now()}_${idx}_${Math.floor(Math.random() * 1000)}`,
       date,
+      checkOutDate,
       service: service || "Service",
+      supplier,
+      estCost,
       note,
       done
     };
@@ -787,7 +853,7 @@ function bindEvents() {
       applyFilters();
     });
   }
-if ($("filterStartDate")) {
+  if ($("filterStartDate")) {
     $("filterStartDate").addEventListener("change", () => {
       syncDateFilterInputsVisibility();
       saveUserFilterPrefs(false);
@@ -802,7 +868,7 @@ if ($("filterStartDate")) {
   if ($("btnResetFilters")) {
     $("btnResetFilters").addEventListener("click", resetAllFilters);
   }
-if ($("searchInput")) {
+  if ($("searchInput")) {
     $("searchInput").addEventListener("input", () => {
       const val = $("searchInput").value || "";
       $("btnClearSearch")?.classList.toggle("hidden", val.length === 0);
@@ -852,6 +918,13 @@ if ($("searchInput")) {
   if ($("btnPreviewServices")) $("btnPreviewServices").onclick = previewParsedServices;
   if ($("servicesCsvFile")) $("servicesCsvFile").onchange = previewParsedServices;
   if ($("submitLoadServices")) $("submitLoadServices").onclick = submitLoadedServicesChecklist;
+
+  // Import Passengers Modal events
+  if ($("closeImportPaxModal")) $("closeImportPaxModal").onclick = () => toggleModal("importPassengersModal", false);
+  if ($("cancelImportPax")) $("cancelImportPax").onclick = () => toggleModal("importPassengersModal", false);
+  if ($("btnPreviewImportPax")) $("btnPreviewImportPax").onclick = previewImportedPassengers;
+  if ($("submitImportPax")) $("submitImportPax").onclick = submitImportedPassengers;
+  if ($("btnUploadPaxAttachment")) $("btnUploadPaxAttachment").onclick = uploadPassengerManifestAttachment;
 
   // Bulk Operations Modal events
   if ($("closeBulkModal")) $("closeBulkModal").onclick = () => toggleModal("bulkModal", false);
