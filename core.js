@@ -1068,6 +1068,7 @@ function bindEvents() {
       if (targetView) targetView.classList.remove("hidden");
 
       if (target === "finance") renderFinanceOverview();
+      if (target === "groups" && typeof initGroupsView === "function") initGroupsView(false);
     });
   });
 
