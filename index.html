@@ -13,6 +13,7 @@
       <nav class="tabs" id="mainTabs">
         <button class="tab-btn active" data-tab="operations">Operations</button>
         <button class="tab-btn" data-tab="finance">Finance</button>
+        <button class="tab-btn" data-tab="groups">Groups</button>
       </nav>
     </div>
 
@@ -84,6 +85,74 @@
         </div>
       </div>
       <div class="table-wrapper" id="financeContainer"></div>
+    </div>
+
+    <!-- TAB 3: GROUP DEPARTURES -->
+    <div id="tab-groups" class="tab-view hidden">
+      <div class="section-header">
+        <div>
+          <h2>Group Departures (<span id="groupsCount">0</span>)</h2>
+          <span class="subtitle">Multi-pax group departures from Zoho CRM (<code>Group_Departures</code>) · Click any departure to inspect bookings, rooming &amp; manifest</span>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <input type="text" id="groupSearchInput" class="search-compact" placeholder="🔍 Search group, trip, supplier..." oninput="applyGroupFilters()" />
+          <select id="groupFilterDest" onchange="applyGroupFilters()">
+            <option value="ALL">All Destinations</option>
+          </select>
+          <select id="groupFilterOcc" onchange="applyGroupFilters()">
+            <option value="ALL">All Occupancy</option>
+            <option value="AVAILABLE">Spots Available</option>
+            <option value="LOW">Low Occupancy (&lt; 50%)</option>
+            <option value="FULL">Full Capacity (100%)</option>
+          </select>
+          <button type="button" class="btn btn-secondary btn-sm" onclick="initGroupsView(true)">↻ Sync Groups</button>
+        </div>
+      </div>
+
+      <!-- Group KPIs -->
+      <div class="grp-kpi-grid">
+        <div class="grp-kpi-card">
+          <span class="meta-label">Active Group Departures</span>
+          <strong class="grp-kpi-val" id="grpKpiCount">0</strong>
+          <span class="subtitle">Zoho CRM Group_Departures</span>
+        </div>
+        <div class="grp-kpi-card">
+          <span class="meta-label">Confirmed PAX / Capacity</span>
+          <strong class="grp-kpi-val" id="grpKpiPax">0 / 0</strong>
+          <span class="subtitle" id="grpKpiPaxSub">0% overall occupancy</span>
+        </div>
+        <div class="grp-kpi-card">
+          <span class="meta-label">Available Spots</span>
+          <strong class="grp-kpi-val" id="grpKpiSeats" style="color:var(--primary);">0</strong>
+          <span class="subtitle">Remaining seats across departures</span>
+        </div>
+        <div class="grp-kpi-card">
+          <span class="meta-label">Total Group Revenue</span>
+          <strong class="grp-kpi-val" id="grpKpiRevenue" style="color:var(--success);">$0.00</strong>
+          <span class="subtitle" id="grpKpiSalesSub">Gross sales: $0.00</span>
+        </div>
+      </div>
+
+      <!-- Group Departures Table -->
+      <div class="table-wrapper">
+        <table>
+          <thead>
+            <tr>
+              <th>Group Departure / Base Trip</th>
+              <th>Destination</th>
+              <th>Dates &amp; Cutoff</th>
+              <th>Occupancy (PAX)</th>
+              <th>Rooming Breakdown</th>
+              <th>Supplier &amp; Owner</th>
+              <th>Financials (USD)</th>
+              <th style="text-align:right;">Action</th>
+            </tr>
+          </thead>
+          <tbody id="groupsTbody">
+            <tr><td colspan="8" class="empty-state">Select Groups tab to load Group Departures...</td></tr>
+          </tbody>
+        </table>
+      </div>
     </div>
   </main>
 
@@ -425,9 +494,33 @@
     </div>
   </div>
 
+  <!-- MODAL: GROUP DEPARTURE DETAIL -->
+  <div id="groupDetailModal" class="modal hidden" onclick="if(event.target===this) toggleModal('groupDetailModal', false)">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <div>
+          <h3 id="grpModalTitle">Group Departure</h3>
+          <span class="subtitle" id="grpModalSubtitle"></span>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center;">
+          <button type="button" class="btn btn-secondary btn-sm" id="grpModalCrmBtn">Open in CRM ↗</button>
+          <button type="button" class="btn-icon" onclick="toggleModal('groupDetailModal', false)">✕</button>
+        </div>
+      </div>
+      <div class="grp-subtabs-bar" id="groupModalTabs">
+        <button type="button" class="grp-subtab-btn active" data-grptab="overview" onclick="switchGroupModalTab('overview', this)">Overview &amp; Rooming</button>
+        <button type="button" class="grp-subtab-btn" data-grptab="bookings" onclick="switchGroupModalTab('bookings', this)">Linked Bookings</button>
+        <button type="button" class="grp-subtab-btn" data-grptab="manifest" onclick="switchGroupModalTab('manifest', this)">Passenger Manifest</button>
+        <button type="button" class="grp-subtab-btn" data-grptab="roadmap" onclick="switchGroupModalTab('roadmap', this)">Phase 2 Fields Proposal</button>
+      </div>
+      <div class="modal-body" id="groupModalBody"></div>
+    </div>
+  </div>
+
   <div id="toast" class="toast hidden"></div>
   <script src="core.js?v=2.3"></script>
   <script src="bookings.js?v=2.3"></script>
   <script src="operations.js?v=2.3"></script>
+  <script src="groups.js?v=2.4"></script>
 </body>
 </html>
