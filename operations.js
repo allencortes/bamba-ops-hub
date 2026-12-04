@@ -1,4 +1,4 @@
-// OPS Hub v2.3.1 — operations.js: Catalogs, Progress, Checklist Matching, Bulk Creation (with Currency), Zoho Books PO Links & Manage/Pay Modal
+// OPS Hub v2.4 — operations.js: Live Hydration on Manage/Pay, Editable Costs, Explicit Paid Status & Books PO Links
 
 function restoreCachedCatalogs() {
   try {
@@ -119,8 +119,9 @@ function getOperationServiceLines(op) {
         row.Trip_Start_Date || row.Service_Date || row.Start_Date || hydrated.Bill_Date || op.Bill_Date
       );
       const timeVal = (row.Start_Time || row.Schedule || row.Time || "").trim();
-      const paxVal = parseInt(row.Qty ?? row.Quantity ?? row.Pax ?? row.No_of_Pax, 10) || 0;
-      const lineTotal = parseFloat(row.Amount || row.Total || row.Net_Total || row.List_Price) || 0;
+      const paxVal = parseInt(row.Qty ?? row.Quantity ?? row.Pax ?? row.No_of_Pax, 10) || 1;
+      const unitCost = parseFloat(row.List_Price ?? row.Unit_Price) || 0;
+      const lineTotal = parseFloat(row.Amount || row.Total || row.Net_Total) || Number((paxVal * unitCost).toFixed(2));
 
       return {
         key: row.id || `idx_${idx}`,
@@ -128,6 +129,7 @@ function getOperationServiceLines(op) {
         time: timeVal,
         name: sanitizeServiceTitle(rawTitle),
         pax: paxVal,
+        unitPrice: unitCost,
         total: lineTotal
       };
     });
@@ -142,7 +144,8 @@ function getOperationServiceLines(op) {
       date: fallbackDate,
       time: "",
       name: it.name,
-      pax: parseInt(it.pax, 10) || 0,
+      pax: parseInt(it.pax, 10) || 1,
+      unitPrice: 0,
       total: 0
     }));
   }
@@ -153,7 +156,8 @@ function getOperationServiceLines(op) {
       date: fallbackDate,
       time: "",
       name: sanitizeServiceTitle(hydrated.Name || op.Name || "Operation Service"),
-      pax: 0,
+      pax: 1,
+      unitPrice: parseFloat(hydrated.Grand_Total || op.Grand_Total) || 0,
       total: parseFloat(hydrated.Grand_Total || op.Grand_Total) || 0
     }
   ];
@@ -702,7 +706,6 @@ async function submitBulkOperations() {
     });
   }
 
-  // Group rows sharing identical Supplier + Currency + Payment Flow + Pay Date + Pay Account into one Operation (Bill)
   const groupsMap = new Map();
   parsedRows.forEach((row) => {
     const groupKey = `${row.vendorId}__${row.currency}__${row.payFlow}__${row.payDate}__${row.payAccount}`;
@@ -738,6 +741,8 @@ async function submitBulkOperations() {
     });
 
     const grandTotal = Number(rows.reduce((sum, r) => sum + r.lineTotal, 0).toFixed(2));
+    const isPaidNow = first.payFlow === "PAID_NOW";
+    const isScheduled = first.payFlow === "SCHEDULED" && Boolean(first.payDate);
 
     const billPayload = {
       Booking_Name: dealId,
@@ -747,7 +752,7 @@ async function submitBulkOperations() {
       Currency: first.currency || "USD",
       Bill_Date: earliestDate,
       Bill_Status: "Supplier Confirmation Awaited",
-      Payment_Status: "Awaiting Payment",
+      Payment_Status: isPaidNow ? "Paid" : (isScheduled ? "Programmed Payment" : "Awaiting Payment"),
       Group_Departure_Operation: isGroupDeparture,
       Passenger_Details: manifestText,
       Accommodation_Pick_up_Point: b.Accommodation_Pick_up_Point || "",
@@ -755,11 +760,11 @@ async function submitBulkOperations() {
       Product_Details: productDetailsPayload
     };
 
-    if (first.payFlow === "SCHEDULED" && first.payDate) {
+    if (isScheduled) {
       billPayload.Expected_Payment_Date = first.payDate;
     }
 
-    if (first.payFlow === "PAID_NOW") {
+    if (isPaidNow) {
       billPayload.st_Payment_Date = first.payDate || toIsoDateInput(new Date());
       billPayload.st_Payment_Amount = grandTotal;
       billPayload.st_Payment_platform = first.payAccount;
@@ -816,7 +821,37 @@ async function submitBulkOperations() {
   }
 }
 
-// --- MANAGE / PAY SINGLE OPERATION MODAL ---
+// --- MANAGE / PAY SINGLE OPERATION MODAL (WITH LIVE CRM HYDRATION & EDITABLE COSTS) ---
+function recalculateManageOpModalTotals(currencyCode = "USD") {
+  const rows = [...document.querySelectorAll("#opServicesEditorWrap .op-service-edit-row")];
+  let grandTotal = 0;
+
+  rows.forEach((tr) => {
+    const paxInput = tr.querySelector(".op-line-pax");
+    const costInput = tr.querySelector(".op-line-cost");
+    const subCell = tr.querySelector(".op-line-subtotal");
+
+    const pax = paxInput ? (Math.max(1, parseInt(paxInput.value, 10) || 1)) : (parseInt(tr.dataset.origPax, 10) || 1);
+    const unitPrice = costInput ? (parseFloat(costInput.value) || 0) : (parseFloat(tr.dataset.origCost) || 0);
+    const lineTotal = Number((pax * unitPrice).toFixed(2));
+    grandTotal += lineTotal;
+
+    if (subCell) {
+      subCell.textContent = fmtMoney(lineTotal, currencyCode);
+    }
+  });
+
+  grandTotal = Number(grandTotal.toFixed(2));
+  const totalBadge = $("opModalLiveGrandTotal");
+  if (totalBadge) {
+    totalBadge.textContent = fmtMoney(grandTotal, currencyCode);
+  }
+  if ($("payAmount")) {
+    $("payAmount").value = grandTotal;
+  }
+  return grandTotal;
+}
+
 window.openPayModal = async function (dealId, opId) {
   STATE.expandedBookingId = dealId;
   const deal = STATE.dealFullRecord[dealId] || STATE.bookings.find((item) => item.id === dealId);
@@ -824,14 +859,23 @@ window.openPayModal = async function (dealId, opId) {
   const baseOp = ops.find((o) => o.id === opId);
   if (!baseOp) return;
 
-  if (!STATE.opFullRecord[opId] && !String(opId).startsWith("temp_")) {
+  const wrap = $("opServicesEditorWrap");
+  if (wrap) {
+    wrap.innerHTML = `<div class="empty-state" style="padding:12px;">Syncing latest operation &amp; pricing from CRM...</div>`;
+  }
+  toggleModal("payModal", true);
+
+  // Always fetch fresh record from CRM so any price/status change made in CRM is never overwritten by stale cache
+  if (!String(opId).startsWith("temp_")) {
     try {
       const res = await ZOHO.CRM.API.getRecord({ Entity: "Bills", RecordID: opId });
       if (res?.data?.[0]) {
         STATE.opFullRecord[opId] = res.data[0];
+        const idx = ops.findIndex((o) => o.id === opId);
+        if (idx > -1) ops[idx] = { ...ops[idx], ...res.data[0] };
       }
     } catch (e) {
-      console.warn("Could not hydrate operation record in modal:", e);
+      console.warn("Could not fetch fresh operation record in modal:", e);
     }
   }
 
@@ -839,6 +883,8 @@ window.openPayModal = async function (dealId, opId) {
   STATE.editingOpRecord = op;
 
   const meta = getOpMeta(dealId, opId);
+  const opCurrency = (op.Currency || "USD").trim().toUpperCase();
+  const isBillLocked = op.Payment_Status === "Paid" || Boolean(op.st_Payment_to_Books);
 
   if ($("payOpId")) $("payOpId").value = opId;
   if ($("payOpName")) {
@@ -879,10 +925,10 @@ window.openPayModal = async function (dealId, opId) {
     $("payPassengerDetails").value = op.Passenger_Details || buildSupplierPassengerDetailsText(dealId);
   }
 
-  // Render per-service schedule, confirmation & note editor
+  // Render per-service schedule, editable Pax/Cost (when no Bill created yet), confirmation & note editor
   const lines = getOperationServiceLines(op);
   const lineMetaMap = meta.lines || {};
-  const wrap = $("opServicesEditorWrap");
+  const canEditLinePricing = !isBillLocked && Array.isArray(op.Product_Details) && op.Product_Details.length > 0;
 
   if (wrap) {
     if (!lines.length) {
@@ -892,33 +938,68 @@ window.openPayModal = async function (dealId, opId) {
         .map((line, idx) => {
           const lKey = line.key || `idx_${idx}`;
           const lMeta = lineMetaMap[lKey] || lineMetaMap[`idx_${idx}`] || {};
+          const origPax = line.pax || 1;
+          const origCost = line.unitPrice || 0;
+          const lineTotal = Number((origPax * origCost).toFixed(2));
+
+          const paxCellHtml = canEditLinePricing
+            ? `<input type="number" class="op-line-pax" min="1" value="${origPax}" style="padding:4px 5px; font-size:12px; width:54px;" />`
+            : `<span>${origPax}</span>`;
+
+          const costCellHtml = canEditLinePricing
+            ? `<input type="number" class="op-line-cost" step="0.01" min="0" value="${origCost}" style="padding:4px 6px; font-size:12px; width:82px;" />`
+            : `<span>${escapeHtml(fmtMoney(origCost, opCurrency))}</span>`;
+
           return `
-            <tr class="op-service-edit-row" data-line-key="${escapeHtml(lKey)}" data-idx="${idx}">
+            <tr
+              class="op-service-edit-row"
+              data-line-key="${escapeHtml(lKey)}"
+              data-idx="${idx}"
+              data-orig-date="${escapeHtml(line.date)}"
+              data-orig-time="${escapeHtml(line.time)}"
+              data-orig-pax="${origPax}"
+              data-orig-cost="${origCost}"
+            >
               <td><strong>${escapeHtml(line.name)}</strong></td>
               <td>
-                <input type="date" class="op-line-date" value="${escapeHtml(line.date)}" style="padding:4px 6px; font-size:12px; width:128px;" />
+                <input type="date" class="op-line-date" value="${escapeHtml(line.date)}" style="padding:4px 6px; font-size:12px; width:126px;" />
               </td>
               <td>
-                <input type="text" class="op-line-time" value="${escapeHtml(line.time)}" placeholder="e.g. 09:00 AM" style="padding:4px 6px; font-size:12px; width:105px;" />
+                <input type="text" class="op-line-time" value="${escapeHtml(line.time)}" placeholder="e.g. 09:00 AM" style="padding:4px 6px; font-size:12px; width:98px;" />
+              </td>
+              <td>${paxCellHtml}</td>
+              <td>${costCellHtml}</td>
+              <td class="mono op-line-subtotal" style="font-weight:700; white-space:nowrap;">${escapeHtml(fmtMoney(lineTotal, opCurrency))}</td>
+              <td>
+                <input type="text" class="op-line-conf" value="${escapeHtml(lMeta.conf || "")}" placeholder="Conf #" style="padding:4px 6px; font-size:12px; width:110px;" />
               </td>
               <td>
-                <input type="text" class="op-line-conf" value="${escapeHtml(lMeta.conf || "")}" placeholder="Locator / Conf #" style="padding:4px 6px; font-size:12px; width:130px;" />
-              </td>
-              <td>
-                <input type="text" class="op-line-note" value="${escapeHtml(lMeta.note || "")}" placeholder="Pick-up / guide note..." style="padding:4px 6px; font-size:12px; width:100%;" />
+                <input type="text" class="op-line-note" value="${escapeHtml(lMeta.note || "")}" placeholder="Service note..." style="padding:4px 6px; font-size:12px; width:100%;" />
               </td>
             </tr>
           `;
         })
         .join("");
 
+      const initialGrandTotal = parseFloat(op.Grand_Total) || lines.reduce((s, l) => s + l.total, 0);
+      const pricingLockBanner = isBillLocked
+        ? `<div style="padding:6px 12px; background:#fef3c7; color:#92400e; font-size:11.5px; font-weight:600; border-bottom:1px solid #fde68a;">🔒 Cost locked because payment/Bill is already synced with Zoho Books.</div>`
+        : `<div style="padding:6px 12px; background:#eff6ff; color:#1e40af; font-size:11.5px; display:flex; justify-content:space-between; align-items:center;">
+            <span>✏️ Editing Pax or Cost pp updates the Purchase Order in Zoho Books automatically.</span>
+            <span>Total (${escapeHtml(opCurrency)}): <strong id="opModalLiveGrandTotal" class="mono">${escapeHtml(fmtMoney(initialGrandTotal, opCurrency))}</strong></span>
+          </div>`;
+
       wrap.innerHTML = `
+        ${pricingLockBanner}
         <table>
           <thead>
             <tr>
               <th>Service</th>
               <th>Date</th>
-              <th>Schedule / Time</th>
+              <th>Schedule</th>
+              <th>Pax</th>
+              <th>Cost pp (${escapeHtml(opCurrency)})</th>
+              <th>Subtotal</th>
               <th>Service Conf #</th>
               <th>Service Note</th>
             </tr>
@@ -926,10 +1007,16 @@ window.openPayModal = async function (dealId, opId) {
           <tbody>${rowsHtml}</tbody>
         </table>
       `;
+
+      if (canEditLinePricing) {
+        wrap.querySelectorAll(".op-line-pax, .op-line-cost").forEach((inp) => {
+          inp.addEventListener("input", () => recalculateManageOpModalTotals(opCurrency));
+        });
+      }
     }
   }
 
-  // Reset payment fields
+  // Reset payment fields using fresh Grand_Total
   if ($("payActionType")) $("payActionType").value = "NONE";
   $("scheduledFields")?.classList.add("hidden");
   $("paidNowFields")?.classList.add("hidden");
@@ -949,8 +1036,6 @@ window.openPayModal = async function (dealId, opId) {
   if ($("paySendBooks")) {
     $("paySendBooks").checked = true;
   }
-
-  toggleModal("payModal", true);
 };
 
 async function submitOperationUpdate() {
@@ -966,23 +1051,46 @@ async function submitOperationUpdate() {
   const passengerDetails = ($("payPassengerDetails")?.value || "").trim();
   const payAction = $("payActionType")?.value || "NONE";
 
+  const isBillLocked = op.Payment_Status === "Paid" || Boolean(op.st_Payment_to_Books);
   const lineRows = [...document.querySelectorAll("#opServicesEditorWrap .op-service-edit-row")];
   const updatedLinesMeta = {};
   const existingSubform = Array.isArray(op.Product_Details) ? [...op.Product_Details] : null;
   const collectedDates = [];
+  let subformChanged = false;
+  let computedNewGrandTotal = 0;
 
   lineRows.forEach((tr) => {
     const lKey = tr.dataset.lineKey;
     const idx = parseInt(tr.dataset.idx, 10);
+    const origDate = tr.dataset.origDate || "";
+    const origTime = tr.dataset.origTime || "";
+    const origPax = parseInt(tr.dataset.origPax, 10) || 1;
+    const origCost = parseFloat(tr.dataset.origCost) || 0;
+
     const dateVal = tr.querySelector(".op-line-date")?.value || "";
     const timeVal = (tr.querySelector(".op-line-time")?.value || "").trim();
+    const paxInput = tr.querySelector(".op-line-pax");
+    const costInput = tr.querySelector(".op-line-cost");
+    const newPax = (!isBillLocked && paxInput) ? Math.max(1, parseInt(paxInput.value, 10) || 1) : origPax;
+    const newCost = (!isBillLocked && costInput) ? (parseFloat(costInput.value) || 0) : origCost;
+
     const confVal = (tr.querySelector(".op-line-conf")?.value || "").trim();
     const noteVal = (tr.querySelector(".op-line-note")?.value || "").trim();
 
+    computedNewGrandTotal += Number((newPax * newCost).toFixed(2));
     if (dateVal) collectedDates.push(dateVal);
 
     if (confVal || noteVal) {
       updatedLinesMeta[lKey] = { conf: confVal, note: noteVal };
+    }
+
+    if (
+      dateVal !== origDate ||
+      timeVal !== origTime ||
+      newPax !== origPax ||
+      Math.abs(newCost - origCost) > 0.0001
+    ) {
+      subformChanged = true;
     }
 
     if (existingSubform && existingSubform[idx]) {
@@ -993,8 +1101,8 @@ async function submitOperationUpdate() {
       if (prodId) cleanedLine.Product_Name = prodId;
       cleanedLine.Trip_Start_Date = dateVal || origLine.Trip_Start_Date || null;
       cleanedLine.Start_Time = timeVal || "";
-      if (origLine.Qty !== undefined) cleanedLine.Qty = origLine.Qty;
-      if (origLine.List_Price !== undefined) cleanedLine.List_Price = origLine.List_Price;
+      cleanedLine.Qty = newPax;
+      cleanedLine.List_Price = newCost;
       existingSubform[idx] = cleanedLine;
     }
   });
@@ -1006,13 +1114,12 @@ async function submitOperationUpdate() {
     Passenger_Details: passengerDetails
   };
 
-  if (collectedDates.length > 0) {
-    collectedDates.sort();
-    billUpdatePayload.Bill_Date = collectedDates[0];
-  }
-
-  if (existingSubform && existingSubform.length > 0) {
+  if (subformChanged && existingSubform && existingSubform.length > 0) {
     billUpdatePayload.Product_Details = existingSubform;
+    if (collectedDates.length > 0) {
+      collectedDates.sort();
+      billUpdatePayload.Bill_Date = collectedDates[0];
+    }
   }
 
   if (payAction === "SCHEDULED") {
@@ -1025,9 +1132,14 @@ async function submitOperationUpdate() {
     billUpdatePayload.Expected_Payment_Date = expDate;
   } else if (payAction === "PAID_NOW") {
     const pDate = $("payDate")?.value || toIsoDateInput(new Date());
-    const pAmount = parseFloat($("payAmount")?.value) || 0;
+    const enteredAmount = parseFloat($("payAmount")?.value);
+    const pAmount = !isNaN(enteredAmount) && enteredAmount > 0
+      ? enteredAmount
+      : (subformChanged ? Number(computedNewGrandTotal.toFixed(2)) : (parseFloat(op.Grand_Total) || 0));
     const pAccount = $("payMethod")?.value || "";
     const syncBooks = Boolean($("paySendBooks")?.checked);
+
+    billUpdatePayload.Payment_Status = "Paid";
 
     if (!op?.st_Payment_to_Books) {
       billUpdatePayload.st_Payment_Date = pDate;
