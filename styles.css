@@ -85,8 +85,8 @@ body {
 }
 
 .topbar-controls .search-compact {
-  width: 205px;
-  min-width: 150px;
+  width: 195px;
+  min-width: 145px;
   border: 1.5px solid #93c5fd;
   background: #ffffff;
   font-weight: 500;
@@ -110,6 +110,9 @@ body {
   height: 30px;
   transition: 0.15s;
   white-space: nowrap;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
 }
 
 .btn-reset-navy:hover:not(:disabled) {
@@ -120,6 +123,26 @@ body {
 .btn-reset-navy:disabled {
   opacity: 0.65;
   cursor: wait;
+}
+
+.btn-reset-navy.has-active-filters {
+  background: #eff6ff;
+  color: #1d4ed8;
+  border-color: #93c5fd;
+}
+
+.btn-reset-navy.has-active-filters:hover {
+  background: #dbeafe;
+}
+
+.filter-count-pill {
+  background: #1d4ed8;
+  color: #ffffff;
+  font-size: 10.5px;
+  font-weight: 700;
+  padding: 1px 6px;
+  border-radius: 999px;
+  line-height: 1.3;
 }
 
 .btn-progress-navy {
@@ -375,7 +398,12 @@ input:focus, select:focus, textarea:focus {
   border-radius: var(--radius);
   box-shadow: var(--shadow);
   overflow: hidden;
-  transition: border-color 0.15s, box-shadow 0.15s;
+  transition: border-color 0.15s, box-shadow 0.15s, opacity 0.15s;
+}
+
+.accordion-item.is-complete {
+  background: #fbfdfc;
+  border-color: #bbf7d0;
 }
 
 .accordion-item.expanded {
@@ -390,7 +418,7 @@ input:focus, select:focus, textarea:focus {
   align-items: center;
   gap: 14px;
   cursor: pointer;
-  background: var(--surface);
+  background: transparent;
 }
 
 .accordion-header:hover {
@@ -951,6 +979,24 @@ tr:hover {
   display: grid;
   grid-template-columns: 1fr 1fr;
   gap: 12px;
+}
+
+.filter-section-box {
+  background: #f8fafc;
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 12px 14px;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.filter-section-title {
+  font-size: 11.5px;
+  font-weight: 700;
+  text-transform: uppercase;
+  color: var(--navy-bar);
+  letter-spacing: 0.3px;
 }
 
 .checkbox-label {
