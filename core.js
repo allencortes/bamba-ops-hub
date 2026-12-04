@@ -1,4 +1,4 @@
-// OPS Hub v2.2 — core.js: Constants, State, Utilities, Persistence Helpers & Bootloader
+// OPS Hub v2.3 — core.js: Constants, State, Utilities, Extra Filters, Persistence Helpers & Bootloader
 const CHECKLIST_FIELD_API = "OPS_Service_Checklist_Data";
 const OP_NOTES_FIELD_API = "OPS_Operations_Notes_Data";
 const MANAGEMENT_PROFILES = ["administrator", "management"];
@@ -60,7 +60,13 @@ const STATE = {
   booted: false,
   loadGeneration: 0,
   initialProgressLoaded: false,
-  hasRenderedFirstPaint: false
+  hasRenderedFirstPaint: false,
+  extraFilters: {
+    durationPreset: "ALL",
+    minDays: "",
+    maxDays: "",
+    completedMode: "NORMAL" // NORMAL | BOTTOM | HIDE
+  }
 };
 
 const BOOKS_ACCOUNTS = [
@@ -243,6 +249,77 @@ function syncDateFilterInputsVisibility() {
   $("filterToDate")?.classList.toggle("hidden", !isCustom);
 }
 
+// --- EXTRA FILTERS MODAL HELPERS ---
+function countActiveExtraFilters() {
+  let count = 0;
+  const ef = STATE.extraFilters;
+  const hasDuration = (ef.durationPreset && ef.durationPreset !== "ALL") ||
+    (ef.minDays !== "" && ef.minDays !== null) ||
+    (ef.maxDays !== "" && ef.maxDays !== null);
+  if (hasDuration) count++;
+  if (ef.completedMode && ef.completedMode !== "NORMAL") count++;
+  return count;
+}
+
+function updateMoreFiltersBadge() {
+  const btn = $("btnOpenMoreFilters");
+  const badge = $("moreFiltersBadge");
+  const activeCount = countActiveExtraFilters();
+  if (badge) {
+    badge.textContent = String(activeCount);
+    badge.classList.toggle("hidden", activeCount === 0);
+  }
+  if (btn) {
+    btn.classList.toggle("has-active-filters", activeCount > 0);
+  }
+}
+
+function syncMoreFiltersModalFromState() {
+  const ef = STATE.extraFilters;
+  if ($("filterDurationPreset")) $("filterDurationPreset").value = ef.durationPreset || "ALL";
+  if ($("filterMinDays")) $("filterMinDays").value = ef.minDays !== "" ? ef.minDays : "";
+  if ($("filterMaxDays")) $("filterMaxDays").value = ef.maxDays !== "" ? ef.maxDays : "";
+  if ($("filterCompletedMode")) $("filterCompletedMode").value = ef.completedMode || "NORMAL";
+}
+
+function openMoreFiltersModal() {
+  syncMoreFiltersModalFromState();
+  toggleModal("moreFiltersModal", true);
+}
+
+function applyMoreFiltersFromModal() {
+  const preset = $("filterDurationPreset")?.value || "ALL";
+  const minVal = ($("filterMinDays")?.value || "").trim();
+  const maxVal = ($("filterMaxDays")?.value || "").trim();
+  const compMode = $("filterCompletedMode")?.value || "NORMAL";
+
+  STATE.extraFilters = {
+    durationPreset: preset,
+    minDays: minVal !== "" ? Math.max(1, parseInt(minVal, 10) || 1) : "",
+    maxDays: maxVal !== "" ? Math.max(1, parseInt(maxVal, 10) || 1) : "",
+    completedMode: compMode
+  };
+
+  updateMoreFiltersBadge();
+  saveUserFilterPrefs(false);
+  toggleModal("moreFiltersModal", false);
+  applyFilters();
+}
+
+function clearMoreFilters() {
+  STATE.extraFilters = {
+    durationPreset: "ALL",
+    minDays: "",
+    maxDays: "",
+    completedMode: "NORMAL"
+  };
+  syncMoreFiltersModalFromState();
+  updateMoreFiltersBadge();
+  saveUserFilterPrefs(false);
+  applyFilters();
+  showToast("Extra filters cleared.");
+}
+
 // --- PER-USER FILTER PREFERENCES (localStorage) ---
 function getUserFilterStorageKey() {
   const uid = STATE.currentUser?.id || STATE.currentUser?.email || "default";
@@ -260,7 +337,8 @@ function saveUserFilterPrefs(customDatesChanged = false) {
       startDateWin: winVal,
       hasCustomDates: isCustom ? (customDatesChanged ? true : Boolean(existing.hasCustomDates)) : false,
       sinceDate: isCustom && (customDatesChanged || existing.hasCustomDates) ? ($("filterSinceDate")?.value || "") : "",
-      toDate: isCustom && (customDatesChanged || existing.hasCustomDates) ? ($("filterToDate")?.value || "") : ""
+      toDate: isCustom && (customDatesChanged || existing.hasCustomDates) ? ($("filterToDate")?.value || "") : "",
+      extraFilters: { ...STATE.extraFilters }
     };
     localStorage.setItem(getUserFilterStorageKey(), JSON.stringify(prefs));
   } catch (e) {
@@ -298,6 +376,15 @@ function applySavedFilterPrefs(prefs) {
       $("filterToDate").value = prefs.toDate;
     }
   }
+  if (prefs.extraFilters && typeof prefs.extraFilters === "object") {
+    STATE.extraFilters = {
+      durationPreset: prefs.extraFilters.durationPreset || "ALL",
+      minDays: prefs.extraFilters.minDays ?? "",
+      maxDays: prefs.extraFilters.maxDays ?? "",
+      completedMode: prefs.extraFilters.completedMode || "NORMAL"
+    };
+  }
+  updateMoreFiltersBadge();
 }
 
 function resetAllFilters() {
@@ -310,6 +397,13 @@ function resetAllFilters() {
   STATE.initialProgressLoaded = false;
   STATE.operationsByDeal = {};
   STATE.opsHydratedByDeal = {};
+  STATE.extraFilters = {
+    durationPreset: "ALL",
+    minDays: "",
+    maxDays: "",
+    completedMode: "NORMAL"
+  };
+  updateMoreFiltersBadge();
   const defWin = getDefaultDateWindow();
   if ($("filterStage")) $("filterStage").value = "Booking Won";
   if ($("filterPlatform")) $("filterPlatform").value = "Bamba Travel";
@@ -860,6 +954,9 @@ function bindEvents() {
       loadBookings();
     });
   }
+  if ($("btnOpenMoreFilters")) {
+    $("btnOpenMoreFilters").addEventListener("click", openMoreFiltersModal);
+  }
   if ($("btnLoadProgress")) {
     $("btnLoadProgress").addEventListener("click", () => {
       fetchBulkOperationsForProgress(STATE.loadGeneration, true);
@@ -890,6 +987,42 @@ function bindEvents() {
       }
       $("btnClearSearch").classList.add("hidden");
       applyFilters();
+    });
+  }
+
+  // More Filters Modal events
+  if ($("closeMoreFiltersModal")) $("closeMoreFiltersModal").onclick = () => toggleModal("moreFiltersModal", false);
+  if ($("btnClearMoreFilters")) $("btnClearMoreFilters").onclick = clearMoreFilters;
+  if ($("btnApplyMoreFilters")) $("btnApplyMoreFilters").onclick = applyMoreFiltersFromModal;
+  if ($("filterDurationPreset")) {
+    $("filterDurationPreset").addEventListener("change", (e) => {
+      const val = e.target.value;
+      if (val === "ALL") {
+        if ($("filterMinDays")) $("filterMinDays").value = "";
+        if ($("filterMaxDays")) $("filterMaxDays").value = "";
+      } else if (val === "1") {
+        if ($("filterMinDays")) $("filterMinDays").value = "1";
+        if ($("filterMaxDays")) $("filterMaxDays").value = "1";
+      } else if (val === "2_4") {
+        if ($("filterMinDays")) $("filterMinDays").value = "2";
+        if ($("filterMaxDays")) $("filterMaxDays").value = "4";
+      } else if (val === "5_9") {
+        if ($("filterMinDays")) $("filterMinDays").value = "5";
+        if ($("filterMaxDays")) $("filterMaxDays").value = "9";
+      } else if (val === "10_PLUS") {
+        if ($("filterMinDays")) $("filterMinDays").value = "10";
+        if ($("filterMaxDays")) $("filterMaxDays").value = "";
+      }
+    });
+  }
+  if ($("filterMinDays")) {
+    $("filterMinDays").addEventListener("input", () => {
+      if ($("filterDurationPreset")) $("filterDurationPreset").value = "ALL";
+    });
+  }
+  if ($("filterMaxDays")) {
+    $("filterMaxDays").addEventListener("input", () => {
+      if ($("filterDurationPreset")) $("filterDurationPreset").value = "ALL";
     });
   }
 
