@@ -1,6 +1,7 @@
-// OPS Hub v2.3 — core.js: Constants, State, Utilities, Extra Filters, Persistence Helpers & Bootloader
+// OPS Hub v2.3.1 — core.js: Constants, State, Utilities, Extra Filters, Zoho Books PO Links & Bootloader
 const CHECKLIST_FIELD_API = "OPS_Service_Checklist_Data";
 const OP_NOTES_FIELD_API = "OPS_Operations_Notes_Data";
+const ZOHO_BOOKS_ORG_ID = "779537917";
 const MANAGEMENT_PROFILES = ["administrator", "management"];
 const MANAGEMENT_ROLES = ["manager", "management", "ceo", "director"];
 const MANAGEMENT_EMAILS = ["allen@bambatravel.com"];
@@ -104,6 +105,34 @@ window.copyText = function (e, text, label = "Text") {
   if (!text || text === "N/A" || text === "-") return;
   navigator.clipboard.writeText(String(text));
   showToast(`Copied ${label}: ${text}`);
+};
+
+function buildZohoBooksPoUrl(boNumber, booksInternalId = "") {
+  const cleanBo = String(boNumber || "").trim();
+  const cleanId = String(booksInternalId || "").trim();
+  const base = `https://books.zoho.com/app/${ZOHO_BOOKS_ORG_ID}#/purchaseorders`;
+
+  if (!cleanBo && !cleanId) return base;
+
+  const searchJson = cleanBo ? JSON.stringify({ search_text: cleanBo }) : "";
+  const queryParams = [
+    "filter_by=Status.All",
+    "per_page=25",
+    searchJson ? `search_criteria=${encodeURIComponent(searchJson)}` : "",
+    "sort_column=created_time",
+    "sort_order=D"
+  ].filter(Boolean).join("&");
+
+  if (cleanId && /^\d{10,}$/.test(cleanId)) {
+    return `${base}/${cleanId}?${queryParams}`;
+  }
+  return `${base}?${queryParams}`;
+}
+
+window.openZohoBooksPo = function (e, boNumber, booksInternalId = "") {
+  if (e) e.stopPropagation();
+  const url = buildZohoBooksPoUrl(boNumber, booksInternalId);
+  window.open(url, "_blank", "noopener,noreferrer");
 };
 
 function fmtMoney(val, currencyCode = "USD") {
