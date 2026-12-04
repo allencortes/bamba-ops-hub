@@ -1,4 +1,4 @@
-// OPS Hub v2.2 — operations.js: Catalogs, Progress, Checklist Matching, Bulk Creation (with Currency) & Manage/Pay Modal
+// OPS Hub v2.3.1 — operations.js: Catalogs, Progress, Checklist Matching, Bulk Creation (with Currency), Zoho Books PO Links & Manage/Pay Modal
 
 function restoreCachedCatalogs() {
   try {
@@ -173,10 +173,52 @@ function getOperationPrimaryDate(op) {
   return parseDateSafe(fullOp.Bill_Date || op.Bill_Date);
 }
 
+function getOperationBooksInternalId(op) {
+  if (!op) return "";
+  return String(
+    op.Zoho_Books_ID ||
+    op.Books_PO_ID ||
+    op.Books_Bill_ID ||
+    op.Zoho_Books_PO_ID ||
+    ""
+  ).trim();
+}
+
+function buildOperationIdLinksHtml(fullOp, fallbackOp) {
+  const boLabel = (fullOp?.Name || fallbackOp?.Name || "Syncing...").trim();
+  const booksInternalId = getOperationBooksInternalId(fullOp) || getOperationBooksInternalId(fallbackOp);
+  const hasValidBo = boLabel && boLabel !== "Syncing...";
+
+  if (!hasValidBo) {
+    return `<div class="mono subtitle" style="font-size:11px;">Syncing...</div>`;
+  }
+
+  const poUrl = buildZohoBooksPoUrl(boLabel, booksInternalId);
+  return `
+    <div class="mono subtitle" style="font-size:11px; display:flex; align-items:center; gap:5px; margin-top:2px;">
+      <a
+        href="${escapeHtml(poUrl)}"
+        target="_blank"
+        rel="noopener noreferrer"
+        onclick="event.stopPropagation()"
+        title="Open Purchase Order ${escapeHtml(boLabel)} in Zoho Books"
+        style="color:var(--primary, #0f62fe); font-weight:700; text-decoration:none; border-bottom:1px solid rgba(15,98,254,0.35);"
+      >${escapeHtml(boLabel)} ↗</a>
+      <button
+        type="button"
+        class="copy-btn-mini"
+        style="padding:1px 4px; font-size:10px;"
+        onclick="copyText(event, '${escapeJsAttr(boLabel)}', 'Operation ID')"
+        title="Copy ${escapeHtml(boLabel)}"
+      >📋</button>
+    </div>
+  `;
+}
+
 function getOperationDateColumnHtml(op) {
   const fullOp = STATE.opFullRecord[op.id] || op;
   const subLines = Array.isArray(fullOp.Product_Details) ? fullOp.Product_Details : [];
-  const boLabel = fullOp.Name || op.Name || "Syncing...";
+  const idRowHtml = buildOperationIdLinksHtml(fullOp, op);
 
   if (subLines.length > 1) {
     const validDates = subLines
@@ -191,9 +233,7 @@ function getOperationDateColumnHtml(op) {
         const rangeLabel = `${fmtShortDateNoYear(first)} – ${fmtDateDisplay(last)}`;
         return `
           <div><strong>${escapeHtml(rangeLabel)}</strong></div>
-          <div class="mono subtitle" style="font-size:11px;">
-            <span class="copy-inline" onclick="copyText(event, '${escapeJsAttr(boLabel)}', 'Operation ID')">${escapeHtml(boLabel)}</span>
-          </div>
+          ${idRowHtml}
         `;
       }
     }
@@ -202,9 +242,7 @@ function getOperationDateColumnHtml(op) {
   const primaryDate = subLines[0]?.Trip_Start_Date || fullOp.Bill_Date || op.Bill_Date;
   return `
     <div><strong>${escapeHtml(fmtDateDisplay(primaryDate, "-"))}</strong></div>
-    <div class="mono subtitle" style="font-size:11px;">
-      <span class="copy-inline" onclick="copyText(event, '${escapeJsAttr(boLabel)}', 'Operation ID')">${escapeHtml(boLabel)}</span>
-    </div>
+    ${idRowHtml}
   `;
 }
 
@@ -765,8 +803,7 @@ async function submitBulkOperations() {
     autoMatchChecklistWithOperations(dealId);
 
     toggleModal("bulkModal", false);
-    renderBookingsAccordion();
-    if (STATE.activeTab === "finance") renderFinanceOverview();
+    applyFilters();
     showToast(`Created ${recordsToInsert.length} Operation(s) successfully!`);
   } catch (err) {
     console.error("Error inserting Bills (Operations):", err);
@@ -805,7 +842,25 @@ window.openPayModal = async function (dealId, opId) {
 
   if ($("payOpId")) $("payOpId").value = opId;
   if ($("payOpName")) {
-    $("payOpName").textContent = buildOperationReferenceString(deal, op);
+    const boNum = (op.Name || "").trim();
+    const booksInternalId = getOperationBooksInternalId(op);
+    const refText = buildOperationReferenceString(deal, op);
+    if (boNum) {
+      const poUrl = buildZohoBooksPoUrl(boNum, booksInternalId);
+      $("payOpName").innerHTML = `
+        <span>${escapeHtml(refText)}</span>
+        <a
+          href="${escapeHtml(poUrl)}"
+          target="_blank"
+          rel="noopener noreferrer"
+          class="copy-btn-mini"
+          style="margin-left:6px; color:var(--primary, #0f62fe); border-color:#93c5fd; background:#eff6ff; text-decoration:none;"
+          title="Open Purchase Order ${escapeHtml(boNum)} in Zoho Books"
+        >Books PO ↗</a>
+      `;
+    } else {
+      $("payOpName").textContent = refText;
+    }
   }
 
   if ($("payResStatus")) {
@@ -1021,8 +1076,7 @@ async function submitOperationUpdate() {
     autoMatchChecklistWithOperations(dealId);
 
     toggleModal("payModal", false);
-    renderBookingsAccordion();
-    if (STATE.activeTab === "finance") renderFinanceOverview();
+    applyFilters();
     showToast("Operation updated successfully!");
   } catch (err) {
     console.error("Error updating Operation:", err);
