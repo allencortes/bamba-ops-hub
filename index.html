@@ -1,440 +1,433 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Bamba Travel - OPS Hub</title>
-    <!-- Font Awesome -->
-    <link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/font-awesome/6.4.0/css/all.min.css">
-    <!-- Google Fonts -->
-    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
-    <!-- Custom CSS -->
-    <link rel="stylesheet" href="styles.css">
-    <!-- Zoho Embedded App SDK -->
-    <script src="https://live.zwidgets.com/js-sdk/1.2/ZohoEmbededAppSDK.min.js"></script>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Bamba Travel — OPS Hub</title>
+  <script src="https://live.zwidgets.com/js-sdk/1.2/ZohoEmbededAppSDK.min.js"></script>
+  <link rel="stylesheet" href="styles.css?v=2.3" />
 </head>
 <body>
-
-    <div class="app-container">
-        <!-- Sidebar Navigation -->
-        <aside class="sidebar">
-            <div class="sidebar-header">
-                <div class="logo-box">
-                    <img src="https://www.bambatravel.com/images/logo.png" alt="Bamba Travel" onerror="this.style.display='none'">
-                    <span class="logo-text">Bamba <strong>OPS Hub</strong></span>
-                </div>
-            </div>
-
-            <nav class="sidebar-nav">
-                <div class="nav-section">MAIN MENU</div>
-                <button class="nav-item active" data-tab="bookings" onclick="switchTab('bookings')">
-                    <i class="fa-solid fa-suitcase-rolling"></i>
-                    <span>Bookings</span>
-                </button>
-                <button class="nav-item" data-tab="operations" onclick="switchTab('operations')">
-                    <i class="fa-solid fa-list-check"></i>
-                    <span>Operations</span>
-                </button>
-                <button class="nav-item" data-tab="groups" onclick="switchTab('groups')">
-                    <i class="fa-solid fa-people-group"></i>
-                    <span>Groups</span>
-                </button>
-                <button class="nav-item" data-tab="suppliers" onclick="switchTab('suppliers')">
-                    <i class="fa-solid fa-handshake"></i>
-                    <span>Suppliers</span>
-                </button>
-
-                <div class="nav-section">TOOLS & ANALYTICS</div>
-                <button class="nav-item" data-tab="reports" onclick="switchTab('reports')">
-                    <i class="fa-solid fa-chart-pie"></i>
-                    <span>Reports</span>
-                </button>
-                <button class="nav-item" data-tab="settings" onclick="switchTab('settings')">
-                    <i class="fa-solid fa-gear"></i>
-                    <span>Settings</span>
-                </button>
-            </nav>
-
-            <div class="sidebar-footer">
-                <div class="user-info" id="current-user-display">
-                    <div class="user-avatar"><i class="fa-solid fa-user"></i></div>
-                    <div class="user-details">
-                        <span class="user-name" id="logged-user-name">Loading...</span>
-                        <span class="user-role">Operations Team</span>
-                    </div>
-                </div>
-            </div>
-        </aside>
-
-        <!-- Main Content Area -->
-        <main class="main-content">
-            <!-- Top Header -->
-            <header class="top-header">
-                <div class="header-left">
-                    <h1 id="page-title">Bookings</h1>
-                    <span class="header-badge" id="header-status-badge">Connected to Zoho CRM</span>
-                </div>
-                <div class="header-right">
-                    <button class="btn-secondary" id="refresh-data-btn" onclick="refreshCurrentTab()">
-                        <i class="fa-solid fa-rotate-right"></i> Refresh
-                    </button>
-                </div>
-            </header>
-
-            <!-- TAB 1: BOOKINGS -->
-            <div id="tab-bookings" class="tab-content active">
-                <!-- KPI Summary Bar -->
-                <div class="kpi-grid">
-                    <div class="kpi-card">
-                        <div class="kpi-icon blue"><i class="fa-solid fa-layer-group"></i></div>
-                        <div class="kpi-info">
-                            <span class="kpi-label">Active Bookings</span>
-                            <span class="kpi-value" id="kpi-total-bookings">0</span>
-                        </div>
-                    </div>
-                    <div class="kpi-card">
-                        <div class="kpi-icon red"><i class="fa-solid fa-circle-exclamation"></i></div>
-                        <div class="kpi-info">
-                            <span class="kpi-label">Nothing Booked</span>
-                            <span class="kpi-value" id="kpi-nothing-booked">0</span>
-                        </div>
-                    </div>
-                    <div class="kpi-card">
-                        <div class="kpi-icon orange"><i class="fa-solid fa-spinner"></i></div>
-                        <div class="kpi-info">
-                            <span class="kpi-label">Working on Bookings</span>
-                            <span class="kpi-value" id="kpi-working-bookings">0</span>
-                        </div>
-                    </div>
-                    <div class="kpi-card">
-                        <div class="kpi-icon green"><i class="fa-solid fa-check-double"></i></div>
-                        <div class="kpi-info">
-                            <span class="kpi-label">Confirmation Sent</span>
-                            <span class="kpi-value" id="kpi-confirmed-bookings">0</span>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Filters & Search Toolbar -->
-                <div class="toolbar">
-                    <div class="search-box">
-                        <i class="fa-solid fa-magnifying-glass"></i>
-                        <input type="text" id="booking-search-input" placeholder="Search by Booking #, Client Name, Trip, or Agency..." onkeyup="applyBookingFilters()">
-                    </div>
-
-                    <div class="filter-group">
-                        <select id="filter-ops-stage" onchange="applyBookingFilters()">
-                            <option value="ALL">All Operations Stages</option>
-                            <option value="Nothing is booked">Nothing is booked</option>
-                            <option value="Working on trip bookings">Working on trip bookings</option>
-                            <option value="Booked all services">Booked all services</option>
-                            <option value="Working on Booking Confirmation">Working on Booking Confirmation</option>
-                            <option value="Booking Confirmation Sent - Missing Details">Confirmation Sent - Missing Details</option>
-                            <option value="Booking Confirmation Sent">Booking Confirmation Sent</option>
-                        </select>
-
-                        <select id="filter-payment-status" onchange="applyBookingFilters()">
-                            <option value="ALL">All Payment Statuses</option>
-                            <option value="Fully Paid">Fully Paid</option>
-                            <option value="Deposit Paid">Deposit Paid</option>
-                            <option value="Unpaid">Unpaid</option>
-                        </select>
-
-                        <select id="filter-trip-style" onchange="applyBookingFilters()">
-                            <option value="ALL">All Trip Styles</option>
-                            <option value="Independent">Independent</option>
-                            <option value="Tailor-Made">Tailor-Made</option>
-                            <option value="Group">Group</option>
-                            <option value="Travel Pass">Travel Pass</option>
-                        </select>
-
-                        <select id="filter-date-range" onchange="handleDateFilterChange()">
-                            <option value="UPCOMING">Upcoming Trips</option>
-                            <option value="THIS_WEEK">Starting This Week</option>
-                            <option value="THIS_MONTH">Starting This Month</option>
-                            <option value="NEXT_30">Next 30 Days</option>
-                            <option value="ALL">All Dates</option>
-                            <option value="CUSTOM">Custom Range...</option>
-                        </select>
-
-                        <div id="custom-date-inputs" style="display: none; gap: 6px; align-items: center;">
-                            <input type="date" id="filter-date-start" onchange="applyBookingFilters()">
-                            <span>to</span>
-                            <input type="date" id="filter-date-end" onchange="applyBookingFilters()">
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Bookings Table -->
-                <div class="card">
-                    <div class="card-header">
-                        <h3>Bookings Pipeline <span class="badge" id="bookings-count-badge">0</span></h3>
-                        <div class="view-toggles">
-                            <button class="btn-icon active" title="Table View"><i class="fa-solid fa-table-list"></i></button>
-                        </div>
-                    </div>
-                    <div class="table-container">
-                        <table class="data-table" id="bookings-table">
-                            <thead>
-                                <tr>
-                                    <th>Booking #</th>
-                                    <th>Client / Agency</th>
-                                    <th>Trip Name</th>
-                                    <th>Travel Dates</th>
-                                    <th>PAX</th>
-                                    <th>Payment</th>
-                                    <th>Operations Stage</th>
-                                    <th>OPS Progress</th>
-                                    <th>Actions</th>
-                                </tr>
-                            </thead>
-                            <tbody id="bookings-table-body">
-                                <tr>
-                                    <td colspan="9" style="text-align:center; padding:40px; color:var(--text-muted);">
-                                        <div class="spinner" style="margin:0 auto 10px;"></div>
-                                        Loading Bookings from Zoho CRM...
-                                    </td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            </div>
-
-            <!-- TAB 2: OPERATIONS -->
-            <div id="tab-operations" class="tab-content">
-                <div class="toolbar">
-                    <div class="search-box">
-                        <i class="fa-solid fa-magnifying-glass"></i>
-                        <input type="text" id="ops-search-input" placeholder="Search Operations by ID, Booking #, Supplier, or Service..." onkeyup="applyOperationsFilters()">
-                    </div>
-                    <div class="filter-group">
-                        <select id="ops-filter-status" onchange="applyOperationsFilters()">
-                            <option value="ALL">All Statuses</option>
-                            <option value="Pending">Pending</option>
-                            <option value="Requested">Requested</option>
-                            <option value="Confirmed">Confirmed</option>
-                            <option value="Cancelled">Cancelled</option>
-                        </select>
-                        <select id="ops-filter-date" onchange="applyOperationsFilters()">
-                            <option value="UPCOMING">Upcoming Services</option>
-                            <option value="ALL">All Dates</option>
-                        </select>
-                    </div>
-                </div>
-
-                <div class="card">
-                    <div class="card-header">
-                        <h3>Operations & Supplier Services <span class="badge" id="operations-count-badge">0</span></h3>
-                    </div>
-                    <div class="table-container">
-                        <table class="data-table" id="operations-table">
-                            <thead>
-                                <tr>
-                                    <th>Operation ID</th>
-                                    <th>Booking #</th>
-                                    <th>Service / Product</th>
-                                    <th>Supplier</th>
-                                    <th>Service Date</th>
-                                    <th>Cost (USD)</th>
-                                    <th>Status</th>
-                                    <th>Actions</th>
-                                </tr>
-                            </thead>
-                            <tbody id="operations-table-body">
-                                <tr>
-                                    <td colspan="8" style="text-align:center; padding:40px; color:var(--text-muted);">
-                                        Select Operations tab to load supplier operations...
-                                    </td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            </div>
-
-            <!-- TAB 3: GROUPS (CONNECTED TO ZOHO CRM Group_Departures) -->
-            <div id="tab-groups" class="tab-content">
-                <!-- Groups KPI Bar -->
-                <div class="kpi-grid">
-                    <div class="kpi-card">
-                        <div class="kpi-icon blue"><i class="fa-solid fa-people-group"></i></div>
-                        <div class="kpi-info">
-                            <span class="kpi-label">Group Departures</span>
-                            <span class="kpi-value" id="grp-kpi-total">0</span>
-                        </div>
-                    </div>
-                    <div class="kpi-card">
-                        <div class="kpi-icon green"><i class="fa-solid fa-users"></i></div>
-                        <div class="kpi-info">
-                            <span class="kpi-label">Confirmed PAX / Cap.</span>
-                            <span class="kpi-value" id="grp-kpi-pax">0 / 0</span>
-                            <span class="kpi-sub" id="grp-kpi-pax-sub" style="font-size:11px; color:var(--text-muted);">0% overall occupancy</span>
-                        </div>
-                    </div>
-                    <div class="kpi-card">
-                        <div class="kpi-icon orange"><i class="fa-solid fa-chair"></i></div>
-                        <div class="kpi-info">
-                            <span class="kpi-label">Available Spots</span>
-                            <span class="kpi-value" id="grp-kpi-seats">0</span>
-                        </div>
-                    </div>
-                    <div class="kpi-card">
-                        <div class="kpi-icon blue"><i class="fa-solid fa-sack-dollar"></i></div>
-                        <div class="kpi-info">
-                            <span class="kpi-label">Total Group Revenue</span>
-                            <span class="kpi-value" id="grp-kpi-revenue">$0</span>
-                            <span class="kpi-sub" id="grp-kpi-revenue-sub" style="font-size:11px; color:var(--text-muted);">Gross sales: $0</span>
-                        </div>
-                    </div>
-                </div>
-
-                <!-- Groups Filter Toolbar -->
-                <div class="toolbar">
-                    <div class="search-box">
-                        <i class="fa-solid fa-magnifying-glass"></i>
-                        <input type="text" id="groups-search-input" placeholder="Search by Group Name, Trip, Destination, or Supplier..." onkeyup="renderGroupsTable()">
-                    </div>
-                    <div class="filter-group">
-                        <select id="groups-dest-filter" onchange="renderGroupsTable()">
-                            <option value="ALL">All Destinations</option>
-                        </select>
-                        <select id="groups-occ-filter" onchange="renderGroupsTable()">
-                            <option value="ALL">All Occupancy Levels</option>
-                            <option value="AVAILABLE">Spots Available</option>
-                            <option value="LOW">Low Occupancy (&lt; 50%)</option>
-                            <option value="FULL">Full Capacity (100%)</option>
-                        </select>
-                        <button class="btn-secondary" onclick="initGroupsView(true)" title="Reload Group Departures">
-                            <i class="fa-solid fa-rotate"></i> Sync Groups
-                        </button>
-                    </div>
-                </div>
-
-                <!-- Group Departures Table -->
-                <div class="card">
-                    <div class="card-header">
-                        <h3>Group Departures <span class="badge" id="groups-count-badge">0</span></h3>
-                        <span style="font-size:12px; color:var(--text-muted);">Source: Zoho CRM (<code>Group_Departures</code>)</span>
-                    </div>
-                    <div class="table-container">
-                        <table class="data-table" id="groups-table">
-                            <thead>
-                                <tr>
-                                    <th>Departure / Base Trip</th>
-                                    <th>Destination</th>
-                                    <th>Dates &amp; Cutoff</th>
-                                    <th>Occupancy (PAX)</th>
-                                    <th>Rooming Breakdown</th>
-                                    <th>Supplier &amp; Owner</th>
-                                    <th>Financials (USD)</th>
-                                    <th style="text-align:right;">Actions</th>
-                                </tr>
-                            </thead>
-                            <tbody id="groups-table-body">
-                                <tr>
-                                    <td colspan="8" style="text-align:center; padding:40px; color:var(--text-muted);">
-                                        Select Groups tab to load Group Departures...
-                                    </td>
-                                </tr>
-                            </tbody>
-                        </table>
-                    </div>
-                </div>
-            </div>
-
-            <!-- TAB 4: SUPPLIERS -->
-            <div id="tab-suppliers" class="tab-content">
-                <div class="card" style="padding:40px; text-align:center;">
-                    <i class="fa-solid fa-handshake" style="font-size:36px; color:var(--primary-color); margin-bottom:12px;"></i>
-                    <h3>Suppliers Directory</h3>
-                    <p style="color:var(--text-muted);">Supplier management and contact directory coming soon.</p>
-                </div>
-            </div>
-
-            <!-- TAB 5: REPORTS -->
-            <div id="tab-reports" class="tab-content">
-                <div class="card" style="padding:40px; text-align:center;">
-                    <i class="fa-solid fa-chart-pie" style="font-size:36px; color:var(--primary-color); margin-bottom:12px;"></i>
-                    <h3>Operations &amp; Management Reports</h3>
-                    <p style="color:var(--text-muted);">Agent performance and supplier analytics coming soon.</p>
-                </div>
-            </div>
-
-            <!-- TAB 6: SETTINGS -->
-            <div id="tab-settings" class="tab-content">
-                <div class="card" style="padding:40px; text-align:center;">
-                    <i class="fa-solid fa-gear" style="font-size:36px; color:var(--primary-color); margin-bottom:12px;"></i>
-                    <h3>Hub Settings</h3>
-                    <p style="color:var(--text-muted);">System preferences and Zoho CRM field mappings.</p>
-                </div>
-            </div>
-        </main>
+  <header class="topbar">
+    <div class="topbar-left">
+      <nav class="tabs" id="mainTabs">
+        <button class="tab-btn active" data-tab="operations">Operations</button>
+        <button class="tab-btn" data-tab="finance">Finance</button>
+      </nav>
     </div>
 
-    <!-- BOOKING DETAIL MODAL -->
-    <div id="booking-detail-modal" class="modal-overlay" style="display:none;">
-        <div class="modal-content modal-xl">
-            <div class="modal-header">
-                <div>
-                    <h2 id="modal-booking-title">Booking Details</h2>
-                    <span id="modal-booking-subtitle" class="modal-subtitle"></span>
-                </div>
-                <div class="modal-header-actions">
-                    <a id="modal-zoho-link" href="#" target="_blank" class="btn-secondary">
-                        <i class="fa-solid fa-arrow-up-right-from-square"></i> Open in Zoho
-                    </a>
-                    <button class="btn-close" onclick="closeBookingModal()"><i class="fa-solid fa-xmark"></i></button>
-                </div>
-            </div>
-            <div class="modal-body" id="booking-modal-body">
-                <!-- Populated dynamically by bookings.js -->
-            </div>
+    <div class="topbar-controls">
+      <select id="filterStage" title="Sales Stage">
+        <option value="Booking Won" selected>Booking Won</option>
+        <option value="Amendment">Amendment</option>
+        <option value="Closed Won">Closed Won</option>
+      </select>
+
+      <select id="filterPlatform" title="Brand / Platform">
+        <option value="ALL">All Brands</option>
+        <option value="Bamba Travel" selected>Bamba Travel</option>
+        <option value="BeDMC">BeDMC (All DMCs)</option>
+        <option value="Baboo Travel">Baboo Travel</option>
+      </select>
+
+      <select id="filterOwner" title="Coordinator (Owner)">
+        <option value="ALL" selected>All Coordinators</option>
+      </select>
+
+      <select id="filterStartDate" title="Quick Window">
+        <option value="ALL" selected>Custom Range</option>
+        <option value="NEXT_7">Next 7 Days</option>
+        <option value="NEXT_14">Next 14 Days</option>
+        <option value="THIS_MONTH">This Month</option>
+        <option value="NEXT_MONTH">Next Month</option>
+      </select>
+
+      <input type="date" id="filterSinceDate" title="Trips From" />
+      <input type="date" id="filterToDate" title="Trips To" />
+
+      <div class="search-input-wrap">
+        <input type="text" id="searchInput" class="search-compact" placeholder="🔍 Search #ID, pax, trip..." title="Search Booking / Passenger in OPS Hub" />
+        <button type="button" id="btnClearSearch" class="search-clear-btn hidden" title="Clear search">✕</button>
+      </div>
+
+      <button type="button" id="btnOpenMoreFilters" class="btn-reset-navy" title="Additional Filters (Trip Duration & Completed Visibility)">
+        + Filters <span id="moreFiltersBadge" class="filter-count-pill hidden">0</span>
+      </button>
+      <button type="button" id="btnLoadProgress" class="btn-progress-navy" title="Recalculate % progress for all visible bookings">Load Progress</button>
+      <button type="button" id="btnResetFilters" class="btn-reset-navy" title="Reset all filters to default">Reset</button>
+
+      <span id="sdkStatus" class="status-dot dot-warn" title="Connecting to Zoho..."></span>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- TAB 1: BOOKINGS ACCORDION -->
+    <div id="tab-operations" class="tab-view active">
+      <div class="section-header">
+        <div>
+          <h2>Bookings &amp; Operational Services (<span id="bookingsCount">0</span>)</h2>
+          <span class="subtitle">Chronological trip list · Click any Booking to manage passengers, schedules, confirmations &amp; supplier operations</span>
         </div>
+      </div>
+
+      <div id="bookingsAccordion" class="accordion-list">
+        <div class="empty-state">Loading Bookings...</div>
+      </div>
     </div>
 
-    <!-- GROUP DETAIL MODAL -->
-    <div id="group-detail-modal" class="modal-overlay" style="display:none;" onclick="if(event.target===this) closeGroupDetailModal()">
-        <div class="modal-content modal-xl">
-            <div class="modal-header">
-                <div>
-                    <h2 id="grp-modal-title">Group Departure</h2>
-                    <span id="grp-modal-subtitle" class="modal-subtitle"></span>
-                </div>
-                <div class="modal-header-actions">
-                    <a id="grp-modal-crm-link" href="#" target="_blank" class="btn-secondary">
-                        <i class="fa-solid fa-arrow-up-right-from-square"></i> Open in Zoho CRM
-                    </a>
-                    <button class="btn-close" onclick="closeGroupDetailModal()"><i class="fa-solid fa-xmark"></i></button>
-                </div>
-            </div>
-            <div class="grp-modal-tabs">
-                <button class="grp-modal-tab-btn active" data-grptab="overview" onclick="switchGroupModalTab('overview', this)">
-                    <i class="fa-solid fa-circle-info"></i> Overview &amp; Rooming
-                </button>
-                <button class="grp-modal-tab-btn" data-grptab="bookings" onclick="switchGroupModalTab('bookings', this)">
-                    <i class="fa-solid fa-suitcase-rolling"></i> Linked Bookings
-                </button>
-                <button class="grp-modal-tab-btn" data-grptab="manifest" onclick="switchGroupModalTab('manifest', this)">
-                    <i class="fa-solid fa-clipboard-user"></i> Passenger Manifest
-                </button>
-                <button class="grp-modal-tab-btn" data-grptab="roadmap" onclick="switchGroupModalTab('roadmap', this)">
-                    <i class="fa-solid fa-wand-magic-sparkles"></i> Phase 2 Fields Proposal
-                </button>
-            </div>
-            <div class="modal-body" id="grp-modal-body">
-                <!-- Populated dynamically by groups.js -->
-            </div>
+    <!-- TAB 2: FINANCIALS & MARGINS -->
+    <div id="tab-finance" class="tab-view hidden">
+      <div class="section-header">
+        <div>
+          <h2>Booking Profitability &amp; Supplier Spend</h2>
+          <span class="subtitle">Net Sale vs. Quoted Cost vs. Actual Operations Total</span>
         </div>
+      </div>
+      <div class="table-wrapper" id="financeContainer"></div>
     </div>
+  </main>
 
-    <!-- Toast Notification Container -->
-    <div id="toast-container" class="toast-container"></div>
+  <!-- MODAL: ADDITIONAL FILTERS (DURATION, 100% VISIBILITY & FUTURE CATEGORIES) -->
+  <div id="moreFiltersModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h3>Additional Operational Filters</h3>
+          <span class="subtitle">Refine visible bookings without extra CRM API calls</span>
+        </div>
+        <button class="btn-icon" id="closeMoreFiltersModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="filter-section-box">
+          <div class="filter-section-title">1. Trip Duration (Days)</div>
+          <div class="form-group">
+            <label>Quick Duration Preset</label>
+            <select id="filterDurationPreset">
+              <option value="ALL">All Durations</option>
+              <option value="1">1 Day (Day Tours)</option>
+              <option value="2_4">2 – 4 Days (Short Breaks)</option>
+              <option value="5_9">5 – 9 Days (1 Week)</option>
+              <option value="10_PLUS">10+ Days (Extended Trips)</option>
+            </select>
+          </div>
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label>Min Days</label>
+              <input type="number" id="filterMinDays" min="1" placeholder="e.g. 1" />
+            </div>
+            <div class="form-group">
+              <label>Max Days</label>
+              <input type="number" id="filterMaxDays" min="1" placeholder="e.g. 7" />
+            </div>
+          </div>
+        </div>
 
-    <!-- Application Scripts -->
-    <script src="core.js"></script>
-    <script src="bookings.js"></script>
-    <script src="operations.js"></script>
-    <script src="groups.js"></script>
+        <div class="filter-section-box">
+          <div class="filter-section-title">2. Completed Bookings (100% Progress)</div>
+          <div class="form-group">
+            <label>Display Mode for 100% Completed Trips</label>
+            <select id="filterCompletedMode">
+              <option value="NORMAL">Keep in chronological order (Default)</option>
+              <option value="BOTTOM">Push 100% completed to bottom</option>
+              <option value="HIDE">Hide 100% completed (Focus on pending)</option>
+            </select>
+          </div>
+          <span class="subtitle">Tip: Click <strong>Load Progress</strong> first so all visible bookings have their latest % calculated.</span>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="btnClearMoreFilters">Clear Extra Filters</button>
+        <button type="button" class="btn btn-primary" id="btnApplyMoreFilters">Apply Filters</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: LOAD SERVICES / MASTER TRIP PLAN -->
+  <div id="loadServicesModal" class="modal hidden">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <div>
+          <h3>Load Planned Trip Services — <span id="loadServicesBookingLabel"></span></h3>
+          <span class="subtitle">Paste the itinerary/services list or upload a CSV (supports Hotel Check-out dates, Supplier Name &amp; Estimated Cost)</span>
+        </div>
+        <button class="btn-icon" id="closeLoadServicesModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:12px;">
+          <div style="display:flex; gap:8px;">
+            <button type="button" class="btn btn-primary btn-sm" id="btnModeText">Paste Text / Lines</button>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnModeCsv">Upload CSV File</button>
+          </div>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnDownloadServicesTemplate">⬇ Download CSV Template for Sales / FIT</button>
+        </div>
+
+        <div id="modeTextBox">
+          <label class="subtitle" style="display:block; margin-bottom:6px;">
+            Format per line: <code>Start Date, Service Name, Check-out Date (Hotels), Supplier, Est. Cost, Note</code>
+            <br/>(Any optional column can be left blank, e.g. <code>2026-12-01, Hotel Casa Andina, 2026-12-04, Casa Andina, 450, 2 Double Rooms</code> or <code>2026-12-02, City Tour, , Marvelus, 85, Include lunch</code>)
+          </label>
+          <textarea
+            id="servicesTextInput"
+            rows="7"
+            style="width:100%; padding:10px; font-family:monospace; font-size:12px; border:1px solid var(--border, #d1d5db); border-radius:6px;"
+            placeholder="2026-12-01, Hotel Tierra Viva Miraflores, 2026-12-04, Tierra Viva Hotels, 420, 2 Standard Rooms&#10;2026-12-02, Full Day Sacred Valley Tour, , Marvelus Travel, 95, Include lunch&#10;2026-12-03, Train Ollantaytambo to Aguas Calientes, , PeruRail, 160, Expedition class"
+          ></textarea>
+        </div>
+
+        <div id="modeCsvBox" class="hidden">
+          <label class="subtitle" style="display:block; margin-bottom:6px;">
+            Select a <code>.csv</code> file with columns: <strong>Start Date, Service, Check-out Date, Supplier, Estimated Cost, Note</strong>
+          </label>
+          <input type="file" id="servicesCsvFile" accept=".csv,text/csv" style="padding:8px; border:1px dashed var(--border, #d1d5db); border-radius:6px; width:100%;" />
+        </div>
+
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-top:12px;">
+          <label class="checkbox-label">
+            <input type="checkbox" id="appendServicesChk" checked />
+            Append to existing Trip Plan (uncheck to replace current plan)
+          </label>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnPreviewServices">Preview Parsed List</button>
+        </div>
+
+        <div id="servicesPreviewBox" class="table-wrapper hidden" style="margin-top:12px; max-height:240px; overflow:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Start / Check-in</th>
+                <th>Check-out / Nights</th>
+                <th>Service</th>
+                <th>Supplier</th>
+                <th>Est. Cost</th>
+                <th>Note</th>
+              </tr>
+            </thead>
+            <tbody id="servicesPreviewTbody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="cancelLoadServices">Cancel</button>
+        <button type="button" class="btn btn-primary" id="submitLoadServices">Save to Trip Plan</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: PASTE / IMPORT PASSENGER LIST -->
+  <div id="importPassengersModal" class="modal hidden">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <div>
+          <h3>Import / Paste Passenger List — <span id="importPaxBookingLabel"></span></h3>
+          <span class="subtitle">Paste a passenger roster to create CRM Passenger records in bulk, or attach a manifest / passport file directly to this Booking</span>
+        </div>
+        <button class="btn-icon" id="closeImportPaxModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>Option 1: Paste Passenger Lines (creates individual Passenger records in Zoho CRM)</label>
+          <span class="subtitle" style="margin-bottom:4px;">
+            Format per line: <code>Full Name, Country, DOB (YYYY-MM-DD), Passport No, Expiry (YYYY-MM-DD), Gender (Male/Female), Mobile, Email, Dietary/Medical</code>
+            <br/>(Or simply paste one Full Name per line — optional fields can be omitted)
+          </span>
+          <textarea
+            id="importPaxTextInput"
+            rows="6"
+            style="width:100%; padding:10px; font-family:monospace; font-size:12px; border:1px solid var(--border, #d1d5db); border-radius:6px;"
+            placeholder="Johnathan Doe, United States, 1988-05-14, A12345678, 2031-05-13, Male, +1 555 234 5678, john@example.com, Vegetarian&#10;Jane Marie Doe, United States, 1990-09-22, B98765432, 2032-09-21, Female, +1 555 876 5432, jane@example.com, None"
+          ></textarea>
+          <div style="display:flex; justify-content:flex-end; margin-top:6px;">
+            <button type="button" class="btn btn-secondary btn-sm" id="btnPreviewImportPax">Preview Passenger Rows</button>
+          </div>
+        </div>
+
+        <div id="importPaxPreviewBox" class="table-wrapper hidden" style="max-height:200px; overflow:auto;">
+          <table>
+            <thead>
+              <tr>
+                <th>Name</th>
+                <th>Country</th>
+                <th>DOB</th>
+                <th>Passport No</th>
+                <th>Expiry</th>
+                <th>Gender</th>
+                <th>Mobile / Email</th>
+                <th>Diet / Medical</th>
+              </tr>
+            </thead>
+            <tbody id="importPaxPreviewTbody"></tbody>
+          </table>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="form-group">
+          <label>Option 2: Attach Manifest / Passport Copy File to Booking (PDF, Excel, Word, Image)</label>
+          <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+            <input type="file" id="paxManifestAttachmentInput" style="flex:1; padding:6px; border:1px dashed var(--border, #d1d5db); border-radius:6px;" />
+            <button type="button" class="btn btn-secondary btn-sm" id="btnUploadPaxAttachment">📎 Upload File to Booking</button>
+          </div>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="cancelImportPax">Close</button>
+        <button type="button" class="btn btn-primary" id="submitImportPax">Create Passenger Records in CRM</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: CREATE OPERATIONS (GROUPED BY SUPPLIER & CURRENCY) -->
+  <div id="bulkModal" class="modal hidden">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <div>
+          <h3>Create Operations for Booking <span id="modalBookingLabel"></span></h3>
+          <span class="subtitle">Rows with the same Supplier, Currency &amp; Payment setup automatically group into a single Operation (BO) · Full passenger manifest attaches automatically</span>
+        </div>
+        <button class="btn-icon" id="closeBulkModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="bulk-controls">
+          <button type="button" class="btn btn-secondary" id="btnAddRow">+ Add Service Row</button>
+          <label class="checkbox-label">
+            <input type="checkbox" id="bulkIsGroup" />
+            Group Departure Operation
+          </label>
+        </div>
+        <div class="table-wrapper">
+          <table id="bulkTable">
+            <thead>
+              <tr>
+                <th>Service Date</th>
+                <th>Start Time / Schedule</th>
+                <th>Supplier (Vendor)</th>
+                <th>Service (Product)</th>
+                <th>Pax</th>
+                <th>Currency</th>
+                <th>Cost pp</th>
+                <th>Payment Flow</th>
+                <th>Pay Date / Account</th>
+                <th></th>
+              </tr>
+            </thead>
+            <tbody id="bulkTbody"></tbody>
+          </table>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="cancelBulk">Cancel</button>
+        <button type="button" class="btn btn-primary" id="submitBulk">Create Operations in CRM</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- MODAL: MANAGE / PAY SINGLE OPERATION + SERVICE SCHEDULES + CONFIRMATIONS -->
+  <div id="payModal" class="modal hidden">
+    <div class="modal-card modal-wide">
+      <div class="modal-header">
+        <div>
+          <h3>Manage Operation &amp; Service Schedules</h3>
+          <div style="display:flex; align-items:center; gap:8px; margin-top:4px; flex-wrap:wrap;">
+            <span class="subtitle mono" id="payOpName" style="font-weight:600; color:var(--primary, #1d4ed8);"></span>
+            <button type="button" class="copy-btn-mini" id="btnCopyPayRef" title="Copy Payment / Booking Reference">Copy Ref</button>
+          </div>
+        </div>
+        <button class="btn-icon" id="closePayModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <input type="hidden" id="payOpId" />
+
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label>Reservation Status</label>
+            <select id="payResStatus">
+              <option value="Supplier Confirmation Awaited">Supplier Confirmation Awaited</option>
+              <option value="Supplier Confirmed">Supplier Confirmed</option>
+              <option value="Traveler Confirmation Sent">Traveler Confirmation Sent</option>
+              <option value="Trip Ended">Trip Ended</option>
+              <option value="Cancelled">Cancelled</option>
+            </select>
+          </div>
+
+          <div class="form-group">
+            <label>Supplier Confirmation # (Stored in OPS Hub Data)</label>
+            <input type="text" id="paySupplierConf" placeholder="e.g. CONF-884920 or bus locator..." />
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>OPS Hub Note for this Operation (e.g. Pending: passport missing, voucher details)</label>
+          <input type="text" id="payHubOpNote" placeholder="Visible directly in the Operations table..." />
+        </div>
+
+        <div class="form-group" style="margin-top:8px;">
+          <label>Services, Schedules &amp; Per-Service Confirmation / Notes</label>
+          <div class="table-wrapper" id="opServicesEditorWrap">
+            <div class="empty-state" style="padding:12px;">Loading service lines...</div>
+          </div>
+        </div>
+
+        <div class="form-group">
+          <label>Zoho Operation General Notes (Details_of_Product)</label>
+          <textarea id="payDetailsNotes" rows="2" style="width:100%; padding:8px; font-size:12px; border:1px solid var(--border, #d1d5db); border-radius:6px;" placeholder="Meeting point, voucher notes, or supplier instructions..."></textarea>
+        </div>
+
+        <div class="form-group">
+          <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+            <label style="margin:0;">Passenger(s) Details Sent to Supplier</label>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnRefreshOpManifest">↻ Refresh from Booking Passengers</button>
+          </div>
+          <textarea id="payPassengerDetails" rows="3" style="width:100%; padding:8px; font-family:monospace; font-size:11px; border:1px solid var(--border, #d1d5db); border-radius:6px;" placeholder="1. Name: ... - DOB: ... - Nationality: ..."></textarea>
+        </div>
+
+        <hr class="divider" />
+
+        <div class="form-group">
+          <label>Payment Action</label>
+          <select id="payActionType">
+            <option value="NONE">No payment change (Update status / schedules / confirmations only)</option>
+            <option value="SCHEDULED">Schedule Future Payment (Expected Payment Date)</option>
+            <option value="PAID_NOW">Register Payment Now (Send to Zoho Books)</option>
+          </select>
+        </div>
+
+        <div id="scheduledFields" class="hidden">
+          <div class="form-group">
+            <label>Expected Payment Date</label>
+            <input type="date" id="payExpectedDate" />
+          </div>
+        </div>
+
+        <div id="paidNowFields" class="hidden">
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label>Payment Date</label>
+              <input type="date" id="payDate" />
+            </div>
+            <div class="form-group">
+              <label>Payment Amount</label>
+              <input type="number" step="0.01" id="payAmount" />
+            </div>
+          </div>
+          <div class="form-group">
+            <label>Books Payment Account</label>
+            <select id="payMethod"></select>
+          </div>
+          <label class="checkbox-label">
+            <input type="checkbox" id="paySendBooks" checked />
+            Sync Payment to Zoho Books (st_Payment_to_Books)
+          </label>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="cancelPay">Cancel</button>
+        <button type="button" class="btn btn-primary" id="submitPay">Save Changes</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="toast" class="toast hidden"></div>
+  <script src="core.js?v=2.3"></script>
+  <script src="bookings.js?v=2.3"></script>
+  <script src="operations.js?v=2.3"></script>
 </body>
 </html>
