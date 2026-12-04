@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Bamba Travel — OPS Hub</title>
   <script src="https://live.zwidgets.com/js-sdk/1.2/ZohoEmbededAppSDK.min.js"></script>
-  <link rel="stylesheet" href="styles.css?v=2.2" />
+  <link rel="stylesheet" href="styles.css?v=2.3" />
 </head>
 <body>
   <header class="topbar">
@@ -50,8 +50,11 @@
         <button type="button" id="btnClearSearch" class="search-clear-btn hidden" title="Clear search">✕</button>
       </div>
 
+      <button type="button" id="btnOpenMoreFilters" class="btn-reset-navy" title="Additional Filters (Trip Duration & Completed Visibility)">
+        + Filters <span id="moreFiltersBadge" class="filter-count-pill hidden">0</span>
+      </button>
       <button type="button" id="btnLoadProgress" class="btn-progress-navy" title="Recalculate % progress for all visible bookings">Load Progress</button>
-      <button type="button" id="btnResetFilters" class="btn-reset-navy" title="Reset to Bamba Travel · All Coordinators · Next 30 days">Reset</button>
+      <button type="button" id="btnResetFilters" class="btn-reset-navy" title="Reset all filters to default">Reset</button>
 
       <span id="sdkStatus" class="status-dot dot-warn" title="Connecting to Zoho..."></span>
     </div>
@@ -83,6 +86,61 @@
       <div class="table-wrapper" id="financeContainer"></div>
     </div>
   </main>
+
+  <!-- MODAL: ADDITIONAL FILTERS (DURATION, 100% VISIBILITY & FUTURE CATEGORIES) -->
+  <div id="moreFiltersModal" class="modal hidden">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h3>Additional Operational Filters</h3>
+          <span class="subtitle">Refine visible bookings without extra CRM API calls</span>
+        </div>
+        <button class="btn-icon" id="closeMoreFiltersModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="filter-section-box">
+          <div class="filter-section-title">1. Trip Duration (Days)</div>
+          <div class="form-group">
+            <label>Quick Duration Preset</label>
+            <select id="filterDurationPreset">
+              <option value="ALL">All Durations</option>
+              <option value="1">1 Day (Day Tours)</option>
+              <option value="2_4">2 – 4 Days (Short Breaks)</option>
+              <option value="5_9">5 – 9 Days (1 Week)</option>
+              <option value="10_PLUS">10+ Days (Extended Trips)</option>
+            </select>
+          </div>
+          <div class="form-grid-2">
+            <div class="form-group">
+              <label>Min Days</label>
+              <input type="number" id="filterMinDays" min="1" placeholder="e.g. 1" />
+            </div>
+            <div class="form-group">
+              <label>Max Days</label>
+              <input type="number" id="filterMaxDays" min="1" placeholder="e.g. 7" />
+            </div>
+          </div>
+        </div>
+
+        <div class="filter-section-box">
+          <div class="filter-section-title">2. Completed Bookings (100% Progress)</div>
+          <div class="form-group">
+            <label>Display Mode for 100% Completed Trips</label>
+            <select id="filterCompletedMode">
+              <option value="NORMAL">Keep in chronological order (Default)</option>
+              <option value="BOTTOM">Push 100% completed to bottom</option>
+              <option value="HIDE">Hide 100% completed (Focus on pending)</option>
+            </select>
+          </div>
+          <span class="subtitle">Tip: Click <strong>Load Progress</strong> first so all visible bookings have their latest % calculated.</span>
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="btnClearMoreFilters">Clear Extra Filters</button>
+        <button type="button" class="btn btn-primary" id="btnApplyMoreFilters">Apply Filters</button>
+      </div>
+    </div>
+  </div>
 
   <!-- MODAL: LOAD SERVICES / MASTER TRIP PLAN -->
   <div id="loadServicesModal" class="modal hidden">
@@ -368,8 +426,8 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="core.js?v=2.2"></script>
-  <script src="bookings.js?v=2.2"></script>
-  <script src="operations.js?v=2.2"></script>
+  <script src="core.js?v=2.3"></script>
+  <script src="bookings.js?v=2.3"></script>
+  <script src="operations.js?v=2.3"></script>
 </body>
 </html>
