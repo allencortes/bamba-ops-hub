@@ -1,4 +1,4 @@
-// OPS Hub v2.2 — bookings.js: Deals Loading, Filtering, Accordion Rendering, Passengers, Notes, Checklist & Finance
+// OPS Hub v2.3 — bookings.js: Deals Loading, Filtering (Duration & 100% Visibility), Accordion Rendering, Passengers, Notes, Checklist & Finance
 function buildDealsCriteria(stage, sinceDate, toDate) {
   const parts = [`(Stage:equals:${stage})`];
 
@@ -103,8 +103,7 @@ async function fetchBulkOperationsForProgress(generationId, isManualTrigger = fa
       );
 
       if (generationId !== STATE.loadGeneration) return;
-      renderBookingsAccordion();
-      if (STATE.activeTab === "finance") renderFinanceOverview();
+      applyFilters();
 
       if (i + batchSize < targetBookings.length) {
         await new Promise((resolve) => setTimeout(resolve, pauseMs));
@@ -310,6 +309,52 @@ function matchesBrandFilter(salesPlatform, selectedFilter) {
   return val === selectedFilter;
 }
 
+function getBookingDurationDays(b) {
+  const explicit = parseInt(b.Trip_Duration_Days, 10);
+  if (!isNaN(explicit) && explicit > 0) return explicit;
+  const s = parseDateSafe(b.Trip_Start_Date);
+  const e = parseDateSafe(b.Trip_End_Date);
+  if (s && e) {
+    const diff = Math.round((e.getTime() - s.getTime()) / (1000 * 60 * 60 * 24)) + 1;
+    if (diff > 0) return diff;
+  }
+  return null;
+}
+
+function matchesDurationFilter(b) {
+  const ef = STATE.extraFilters || {};
+  const preset = ef.durationPreset || "ALL";
+  const hasMin = ef.minDays !== "" && ef.minDays !== null && !isNaN(Number(ef.minDays));
+  const hasMax = ef.maxDays !== "" && ef.maxDays !== null && !isNaN(Number(ef.maxDays));
+
+  if (preset === "ALL" && !hasMin && !hasMax) return true;
+
+  const days = getBookingDurationDays(b);
+  if (days === null) return false;
+
+  if (hasMin && days < Number(ef.minDays)) return false;
+  if (hasMax && days > Number(ef.maxDays)) return false;
+
+  if (!hasMin && !hasMax && preset !== "ALL") {
+    if (preset === "1") return days === 1;
+    if (preset === "2_4") return days >= 2 && days <= 4;
+    if (preset === "5_9") return days >= 5 && days <= 9;
+    if (preset === "10_PLUS") return days >= 10;
+  }
+
+  return true;
+}
+
+function getBookingProgressPercent(b) {
+  const loadedOps = STATE.operationsByDeal[b.id];
+  const checklistItems = STATE.checklistByDeal[b.id]?.items || [];
+  if (Array.isArray(loadedOps) || checklistItems.length > 0) {
+    return computeOperationsProgress(loadedOps || [], b.id).percent;
+  }
+  const stored = parseFloat(b.OPS_Progress);
+  return !isNaN(stored) ? Math.round(stored) : null;
+}
+
 function applyFilters() {
   const platform = $("filterPlatform")?.value || "ALL";
   const owner = $("filterOwner")?.value || "ALL";
@@ -319,8 +364,9 @@ function applyFilters() {
   const q = ($("searchInput")?.value || "").trim().toLowerCase();
   const isSearching = q.length > 0;
   const isCustomRange = startWin === "ALL";
+  const completedMode = STATE.extraFilters?.completedMode || "NORMAL";
 
-  STATE.filteredBookings = STATE.bookings.filter((b) => {
+  const matched = STATE.bookings.filter((b) => {
     const matchPlat = matchesBrandFilter(b.Sales_Platform, platform);
     const bOwnerId = b.Owner?.id || "UNASSIGNED";
     const matchOwner = owner === "ALL" || bOwnerId === owner;
@@ -332,9 +378,31 @@ function applyFilters() {
         : matchesStartDateWindow(b.Trip_Start_Date, startWin);
     }
 
+    if (!matchesDurationFilter(b)) return false;
+
+    if (completedMode === "HIDE") {
+      const pct = getBookingProgressPercent(b);
+      if (pct === 100) return false;
+    }
+
     const text = `${b.Booking_Number || ""} ${b.Deal_Name || ""} ${b.Contact_Name?.name || ""} ${b.Owner?.name || ""}`.toLowerCase();
     return matchPlat && matchOwner && matchDate && text.includes(q);
   });
+
+  if (completedMode === "BOTTOM") {
+    const pending = [];
+    const completed = [];
+    matched.forEach((b) => {
+      if (getBookingProgressPercent(b) === 100) {
+        completed.push(b);
+      } else {
+        pending.push(b);
+      }
+    });
+    STATE.filteredBookings = [...pending, ...completed];
+  } else {
+    STATE.filteredBookings = matched;
+  }
 
   renderBookingsAccordion();
   if (STATE.activeTab === "finance") renderFinanceOverview();
@@ -374,7 +442,7 @@ function renderBookingsAccordion() {
   if (!accordion) return;
 
   if (!STATE.filteredBookings.length) {
-    accordion.innerHTML = `<div class="empty-state">No Bookings match these filters. Adjust Trips From / To or type a Booking # in search.</div>`;
+    accordion.innerHTML = `<div class="empty-state">No Bookings match these filters. Adjust Trips From / To, Extra Filters, or type a Booking # in search.</div>`;
     return;
   }
 
@@ -384,6 +452,7 @@ function renderBookingsAccordion() {
     const currentStage = (full.Operations_Stage || "").trim();
     const stageCls = getOpsStageClass(currentStage);
     const ownerName = full.Owner?.name || "Unassigned";
+    const durationDays = getBookingDurationDays(full);
 
     const stageOptionsHtml = [
       `<option value="" ${!currentStage ? "selected" : ""}>- None -</option>`,
@@ -395,9 +464,12 @@ function renderBookingsAccordion() {
     const loadedOps = STATE.operationsByDeal[b.id];
     const checklistItems = STATE.checklistByDeal[b.id]?.items || [];
     const isOpsResolved = Array.isArray(loadedOps) || checklistItems.length > 0;
+    let isComplete100 = false;
+
     const progressHtml = isOpsResolved
       ? (() => {
           const prog = computeOperationsProgress(loadedOps || [], b.id);
+          isComplete100 = prog.percent === 100;
           const badgeCls = prog.percent === 100
             ? "badge-ok"
             : (prog.percent > 0 ? "badge-info" : (prog.totalServices === 0 ? "badge-danger" : "badge-warn"));
@@ -406,10 +478,14 @@ function renderBookingsAccordion() {
             <span class="subtitle" style="font-size:11px; white-space:nowrap;">${prog.confirmedServices}/${prog.totalServices} conf · ${prog.paidServices}/${prog.totalServices} paid</span>
           `;
         })()
-      : `<span class="subtitle" style="font-size:11px;">Calculating %...</span>`;
+      : (() => {
+          const storedPct = getBookingProgressPercent(b);
+          if (storedPct === 100) isComplete100 = true;
+          return `<span class="subtitle" style="font-size:11px;">Calculating %...</span>`;
+        })();
 
     return `
-      <div class="accordion-item ${isExpanded ? "expanded" : ""}" id="acc_${b.id}">
+      <div class="accordion-item ${isComplete100 ? "is-complete" : ""} ${isExpanded ? "expanded" : ""}" id="acc_${b.id}">
         <div class="accordion-header" onclick="toggleBookingAccordion('${b.id}')">
           <div class="acc-id-col">
             <span class="mono"><strong>#${escapeHtml(full.Booking_Number || "N/A")}</strong></span>
@@ -425,7 +501,7 @@ function renderBookingsAccordion() {
 
           <div class="acc-dates-col">
             <span><strong>Start:</strong> ${escapeHtml(fmtDateDisplay(full.Trip_Start_Date, "No date"))}</span>
-            <span class="subtitle">End: ${escapeHtml(fmtDateDisplay(full.Trip_End_Date, "-"))} (${full.Trip_Duration_Days || "?"}d)</span>
+            <span class="subtitle">End: ${escapeHtml(fmtDateDisplay(full.Trip_End_Date, "-"))} (${durationDays || "?"}d)</span>
           </div>
 
           <div class="acc-status-col">
@@ -1192,8 +1268,6 @@ function parseRawServiceLines(rawText, defaultDateIso) {
       service = cols[1] || "";
       const restCols = cols.slice(2);
 
-      // Format: Start Date, Service, Check-out Date, Supplier, Est. Cost, Note
-      // Also remains backward compatible with legacy: Start Date, Service, Note
       if (restCols.length === 1) {
         if (parseDateSafe(restCols[0])) {
           checkOutDate = toIsoDateInput(restCols[0]);
@@ -1318,7 +1392,7 @@ async function submitLoadedServicesChecklist() {
     autoMatchChecklistWithOperations(dealId);
 
     toggleModal("loadServicesModal", false);
-    renderBookingsAccordion();
+    applyFilters();
     showToast(`Added ${newItems.length} service(s) to Trip Plan!`);
   } catch (err) {
     console.error("Error saving service checklist:", err);
@@ -1421,7 +1495,7 @@ window.markChecklistItemCovered = async function (e, dealId, itemId) {
   }
 
   item.done = true;
-  renderBookingsAccordion();
+  applyFilters();
 
   try {
     await persistChecklistToCrm(dealId, entry.items);
@@ -1443,7 +1517,7 @@ window.removeChecklistItem = async function (e, dealId, itemId) {
 
   const updated = entry.items.filter((it) => it.id !== itemId);
   entry.items = updated;
-  renderBookingsAccordion();
+  applyFilters();
 
   try {
     await persistChecklistToCrm(dealId, updated);
