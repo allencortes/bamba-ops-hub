@@ -1,6 +1,7 @@
 // OPS Hub v2.3.1 — core.js: Constants, State, Utilities, Extra Filters, Zoho Books PO Links & Bootloader
 const CHECKLIST_FIELD_API = "OPS_Service_Checklist_Data";
 const OP_NOTES_FIELD_API = "OPS_Operations_Notes_Data";
+const GROUP_HOTEL_TRACKING_FIELD_API = "Group_Hotel_Tracking";
 const ZOHO_BOOKS_ORG_ID = "779537917";
 const MANAGEMENT_PROFILES = ["administrator", "management"];
 const MANAGEMENT_ROLES = ["manager", "management", "ceo", "director"];
@@ -25,6 +26,8 @@ const OPERATIONS_STAGES = [
   "Booking Confirmation Sent - Missing Details",
   "Booking Confirmation Sent"
 ];
+
+const HOTEL_STATUS_KEYS = ["all", "cnf", "rl", "noAll"];
 
 const STATE = {
   bookings: [],
@@ -202,7 +205,34 @@ function calcHotelNights(checkInIso, checkOutIso) {
 function isHotelService(serviceName, checkOutDate = "") {
   if (checkOutDate && parseDateSafe(checkOutDate)) return true;
   const s = String(serviceName || "").toLowerCase();
-  return /\b(hotel|hostel|lodge|resort|inn|suites|boutique|camp|glamping|accommodation|alojamiento|hospedaje|posada|hacienda|villa|airbnb|stay)\b/i.test(s);
+  return /\b(hotel|hostel|lodge|resort|inn|suites|boutique|camp|glamping|accommodation|alojamiento|hospedaje|posada|hacienda|villa|airbnb|stay|overnight)\b/i.test(s);
+}
+
+function isGroupHotelTrackingEnabled(dealRecord) {
+  if (!dealRecord || typeof dealRecord !== "object") return false;
+  const raw = dealRecord[GROUP_HOTEL_TRACKING_FIELD_API];
+  if (raw === true || raw === 1) return true;
+  if (typeof raw === "string") {
+    const clean = raw.trim().toLowerCase();
+    return clean === "true" || clean === "1" || clean === "yes" || clean === "si" || clean === "sí";
+  }
+  return false;
+}
+
+function normalizeHotelAllocationFlags(rawFlags) {
+  const base = {
+    all: false,
+    cnf: false,
+    rl: false,
+    noAll: false
+  };
+  if (!rawFlags || typeof rawFlags !== "object") return base;
+  return {
+    all: Boolean(rawFlags.all),
+    cnf: Boolean(rawFlags.cnf),
+    rl: Boolean(rawFlags.rl),
+    noAll: Boolean(rawFlags.noAll)
+  };
 }
 
 function getDefaultDateWindow() {
@@ -677,6 +707,17 @@ function serializeChecklistData(items) {
     if (item.estCost !== undefined && item.estCost !== null && item.estCost !== "" && !isNaN(parseFloat(item.estCost))) {
       metaTags.push(`Cost:${parseFloat(item.estCost)}`);
     }
+
+    const hFlags = normalizeHotelAllocationFlags(item.hotelAlloc);
+    const activeAllocCodes = [];
+    if (hFlags.all) activeAllocCodes.push("ALL");
+    if (hFlags.cnf) activeAllocCodes.push("CNF");
+    if (hFlags.rl) activeAllocCodes.push("RL");
+    if (hFlags.noAll) activeAllocCodes.push("NO-ALL");
+    if (activeAllocCodes.length) {
+      metaTags.push(`Alloc:${activeAllocCodes.join(",")}`);
+    }
+
     const metaBlock = metaTags.length ? ` [${metaTags.join(" ; ")}]` : "";
     const notePart = item.note ? ` — Note: ${item.note}` : "";
     return `${mark} ${datePart}${item.service}${metaBlock}${notePart}`;
@@ -704,6 +745,7 @@ function parseChecklistContent(rawContent) {
     let checkOutDate = "";
     let supplier = "";
     let estCost = "";
+    const hotelAlloc = normalizeHotelAllocationFlags(null);
 
     const metaMatch = rest.match(/\s+\[([^\]]+)\]\s*$/);
     if (metaMatch) {
@@ -713,6 +755,13 @@ function parseChecklistContent(rawContent) {
         if (/^Out:/i.test(part)) checkOutDate = toIsoDateInput(part.slice(4).trim());
         else if (/^Sup:/i.test(part)) supplier = part.slice(4).trim();
         else if (/^Cost:/i.test(part)) estCost = part.slice(5).trim();
+        else if (/^Alloc:/i.test(part)) {
+          const codes = part.slice(6).split(",").map((c) => c.trim().toUpperCase());
+          if (codes.includes("ALL")) hotelAlloc.all = true;
+          if (codes.includes("CNF")) hotelAlloc.cnf = true;
+          if (codes.includes("RL")) hotelAlloc.rl = true;
+          if (codes.includes("NO-ALL") || codes.includes("NOALL")) hotelAlloc.noAll = true;
+        }
       });
     }
 
@@ -734,6 +783,7 @@ function parseChecklistContent(rawContent) {
       service: service || "Service",
       supplier,
       estCost,
+      hotelAlloc,
       note,
       done
     };
@@ -1101,7 +1151,7 @@ function bindEvents() {
   if ($("btnCopyPayRef")) {
     $("btnCopyPayRef").onclick = (e) => {
       const rawText = ($("payOpName")?.textContent || "").trim();
-const refText = rawText.replace(/\s*Books PO.*$/i, "").trim();
+      const refText = rawText.replace(/\s*Books PO.*$/i, "").trim();
       window.copyText(e, refText, "Reference");
     };
   }
