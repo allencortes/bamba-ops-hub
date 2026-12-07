@@ -434,6 +434,127 @@ window.updateBookingOpsStage = async function (e, dealId, newStage) {
   }
 };
 
+// --- GROUP HOTEL ALLOCATION CHECKLIST & PROGRESS HELPERS ---
+function computeGroupHotelTrackingSummary(dealId) {
+  const checklistItems = STATE.checklistByDeal[dealId]?.items || [];
+  const hotelItems = checklistItems.filter((it) => isHotelService(it.service, it.checkOutDate));
+
+  let allCount = 0;
+  let cnfCount = 0;
+  let rlCount = 0;
+  let noAllCount = 0;
+  let completedMilestones = 0;
+
+  hotelItems.forEach((it) => {
+    const flags = normalizeHotelAllocationFlags(it.hotelAlloc);
+    if (flags.all) {
+      allCount++;
+      completedMilestones++;
+    }
+    if (flags.cnf) {
+      cnfCount++;
+      completedMilestones++;
+    }
+    if (flags.rl) {
+      rlCount++;
+      completedMilestones++;
+    }
+    if (flags.noAll) {
+      noAllCount++;
+    }
+  });
+
+  const hotelsCount = hotelItems.length;
+  const totalMilestones = hotelsCount * 3;
+  const percent = totalMilestones > 0 ? Math.min(100, Math.round((completedMilestones / totalMilestones) * 100)) : 0;
+
+  return {
+    hotelsCount,
+    allCount,
+    cnfCount,
+    rlCount,
+    noAllCount,
+    completedMilestones,
+    totalMilestones,
+    percent
+  };
+}
+
+window.toggleHotelAllocationFlag = async function (e, dealId, itemId, flagKey) {
+  if (e) e.stopPropagation();
+  if (!HOTEL_STATUS_KEYS.includes(flagKey)) return;
+
+  const entry = STATE.checklistByDeal[dealId];
+  if (!entry || !Array.isArray(entry.items)) return;
+
+  const item = entry.items.find((it) => it.id === itemId);
+  if (!item) return;
+
+  const flags = normalizeHotelAllocationFlags(item.hotelAlloc);
+  flags[flagKey] = !flags[flagKey];
+  item.hotelAlloc = flags;
+
+  renderBookingsAccordion();
+
+  try {
+    await persistChecklistToCrm(dealId, entry.items);
+    const labelMap = {
+      all: "ALL",
+      cnf: "CNF",
+      rl: "RL",
+      noAll: "NO-ALL"
+    };
+    showToast(`${labelMap[flagKey]} updated for "${item.service}"`);
+  } catch (err) {
+    console.error("Error persisting hotel allocation flag:", err);
+    showToast("Could not save hotel allocation check.");
+  }
+};
+
+function renderHotelAllocationControlsHtml(dealId, item) {
+  const flags = normalizeHotelAllocationFlags(item.hotelAlloc);
+  const pills = [
+    {
+      key: "all",
+      code: "ALL",
+      title: "Allocations pactadas (Negotiated / Blocked)",
+      activeClass: "is-on-all"
+    },
+    {
+      key: "cnf",
+      code: "CNF",
+      title: "Confirmado (Confirmed with hotel)",
+      activeClass: "is-on-cnf"
+    },
+    {
+      key: "rl",
+      code: "RL",
+      title: "Rooming list enviada (Rooming list sent)",
+      activeClass: "is-on-rl"
+    },
+    {
+      key: "noAll",
+      code: "NO-ALL",
+      title: "Sin allocation disponible (No allocation / alert)",
+      activeClass: "is-on-noall"
+    }
+  ];
+
+  const buttonsHtml = pills.map((p) => {
+    const isActive = Boolean(flags[p.key]);
+    return `
+      <button
+        type="button"
+        class="grp-alloc-btn ${isActive ? `active ${p.activeClass}` : ""}"
+        title="${escapeHtml(p.title)}"
+        onclick="toggleHotelAllocationFlag(event, '${dealId}', '${item.id}', '${p.key}')"
+      >${p.code}</button>
+    `;
+  }).join("");
+
+  return `<div class="grp-alloc-strip" onclick="event.stopPropagation();">${buttonsHtml}</div>`;
+}
+
 function renderBookingsAccordion() {
   STATE.hasRenderedFirstPaint = true;
   const countEl = $("bookingsCount");
@@ -453,6 +574,8 @@ function renderBookingsAccordion() {
     const stageCls = getOpsStageClass(currentStage);
     const ownerName = full.Owner?.name || "Unassigned";
     const durationDays = getBookingDurationDays(full);
+    const groupHotelActive = isGroupHotelTrackingEnabled(full);
+    const groupHotelSummary = groupHotelActive ? computeGroupHotelTrackingSummary(b.id) : null;
 
     const stageOptionsHtml = [
       `<option value="" ${!currentStage ? "selected" : ""}>- None -</option>`,
@@ -473,8 +596,12 @@ function renderBookingsAccordion() {
           const badgeCls = prog.percent === 100
             ? "badge-ok"
             : (prog.percent > 0 ? "badge-info" : (prog.totalServices === 0 ? "badge-danger" : "badge-warn"));
+          const groupAlertBadge = (groupHotelSummary && groupHotelSummary.noAllCount > 0)
+            ? `<span class="grp-noall-alert">🚨 ${groupHotelSummary.noAllCount} NO-ALL</span>`
+            : "";
           return `
             <span class="badge ${badgeCls}">${prog.percent}% (${prog.bookedServices}/${prog.totalServices} booked)</span>
+            ${groupAlertBadge}
             <span class="subtitle" style="font-size:11px; white-space:nowrap;">${prog.confirmedServices}/${prog.totalServices} conf · ${prog.paidServices}/${prog.totalServices} paid</span>
           `;
         })()
@@ -1309,6 +1436,7 @@ function parseRawServiceLines(rawText, defaultDateIso) {
         service,
         supplier,
         estCost,
+        hotelAlloc: normalizeHotelAllocationFlags(null),
         note,
         done: false
       });
@@ -1618,6 +1746,8 @@ function renderExpandedBookingBody(b) {
   const isEditingDeal = STATE.editingDealId === b.id;
   const isAddingPax = STATE.passengerFormDealId === b.id;
   const allowOwnerChange = canManageOwner();
+  const groupHotelActive = isGroupHotelTrackingEnabled(full);
+  const groupHotelSummary = groupHotelActive ? computeGroupHotelTrackingSummary(b.id) : null;
 
   const noteAttachmentsCount = Array.isArray(notes)
     ? notes.reduce((sum, n) => sum + (Array.isArray(n.$attachments) ? n.$attachments.length : 0), 0)
@@ -1985,9 +2115,28 @@ function renderExpandedBookingBody(b) {
   if (hasAnyTableContent) {
     const progBadgeCls = progress.percent === 100 ? "badge-ok" : (progress.percent > 0 ? "badge-info" : "badge-warn");
     const pendingTag = progress.pendingPlanCount > 0 ? ` · ${progress.pendingPlanCount} unbooked` : "";
+
+    let groupHotelSummaryHtml = "";
+    if (groupHotelSummary && groupHotelSummary.hotelsCount > 0) {
+      const gh = groupHotelSummary;
+      const noAllPill = gh.noAllCount > 0
+        ? `<span class="grp-noall-alert">🚨 ${gh.noAllCount} NO-ALL</span>`
+        : "";
+      groupHotelSummaryHtml = `
+        <div class="grp-hotel-summary-box ${gh.noAllCount > 0 ? "has-noall" : ""}">
+          <span>🏨 Hotels: <strong>${gh.percent}%</strong> (${gh.completedMilestones}/${gh.totalMilestones})</span>
+          <span class="grp-hotel-stat">ALL: <strong>${gh.allCount}/${gh.hotelsCount}</strong></span>
+          <span class="grp-hotel-stat">CNF: <strong>${gh.cnfCount}/${gh.hotelsCount}</strong></span>
+          <span class="grp-hotel-stat">RL: <strong>${gh.rlCount}/${gh.hotelsCount}</strong></span>
+          ${noAllPill}
+        </div>
+      `;
+    }
+
     opsHeaderSummary = `
       <span>📋 Operations (${progress.opsCount} ops · ${progress.totalServices} total service${progress.totalServices === 1 ? "" : "s"}${pendingTag})</span>
       <div class="progress-pill-wrap">
+        ${groupHotelSummaryHtml}
         <span class="subtitle">${progress.bookedServices}/${progress.totalServices} booked · ${progress.confirmedServices}/${progress.totalServices} confirmed · ${progress.paidServices}/${progress.totalServices} paid</span>
         <div class="progress-track"><div class="progress-fill" style="width:${progress.percent}%;"></div></div>
         <span class="badge ${progBadgeCls}">${progress.percent}%</span>
@@ -2047,6 +2196,9 @@ function renderExpandedBookingBody(b) {
         const isHotel = isHotelService(it.service, it.checkOutDate);
         const nights = calcHotelNights(it.date, it.checkOutDate);
         const hasEstCost = it.estCost !== undefined && it.estCost !== null && it.estCost !== "" && !isNaN(parseFloat(it.estCost));
+        const hotelFlags = normalizeHotelAllocationFlags(it.hotelAlloc);
+        const showHotelAlloc = groupHotelActive && isHotel;
+        const rowNoAllAlert = showHotelAlloc && hotelFlags.noAll;
 
         const dateCellHtml = isHotel
           ? `
@@ -2100,8 +2252,12 @@ function renderExpandedBookingBody(b) {
           ? `<span class="badge badge-info" style="margin-left:6px;">Est: ${escapeHtml(fmtMoney(it.estCost))}</span>`
           : "";
 
+        const hotelAllocControlsHtml = showHotelAlloc
+          ? renderHotelAllocationControlsHtml(b.id, it)
+          : "";
+
         return `
-          <tr class="plan-pending-row">
+          <tr class="plan-pending-row ${rowNoAllAlert ? "grp-hotel-noall-row" : ""}">
             <td>
               <div style="display:flex; align-items:flex-start; gap:8px;">
                 <input type="checkbox" class="plan-chk" ${isChecked ? "checked" : ""} onchange="toggleSelectPlanItem(event, '${b.id}', '${it.id}', this.checked)" title="Select to group into an Operation" />
@@ -2111,6 +2267,7 @@ function renderExpandedBookingBody(b) {
             <td>${supplierCellHtml}</td>
             <td>
               <div class="product-clean-title">${escapeHtml(it.service)}${costBadgeHtml}</div>
+              ${hotelAllocControlsHtml}
               ${it.note ? `<div class="product-clean-sub">📝 ${escapeHtml(it.note)}</div>` : ""}
             </td>
             <td><span class="badge badge-danger">Not Booked</span></td>
