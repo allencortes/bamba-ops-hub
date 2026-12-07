@@ -575,7 +575,6 @@ function addBulkRow(prefill = {}) {
       </select>
     </td>
     <td>
-      <input type="search" class="b-product-search" placeholder="Search product..." autocomplete="off" style="width:180px; padding:4px 6px; font-size:11.5px; margin-bottom:4px;" />
       <select class="b-product" style="width:180px; padding:5px 6px; font-size:12px; margin-bottom:4px;">
         ${productOptions}
       </select>
@@ -612,7 +611,6 @@ function addBulkRow(prefill = {}) {
   `;
 
   const prodSelect = tr.querySelector(".b-product");
-  const prodSearchInput = tr.querySelector(".b-product-search");
   const vendorSelect = tr.querySelector(".b-vendor");
   const currencySelect = tr.querySelector(".b-currency");
   const costInput = tr.querySelector(".b-cost");
@@ -621,39 +619,6 @@ function addBulkRow(prefill = {}) {
   const payDateInput = tr.querySelector(".b-pay-date");
   const payAccSelect = tr.querySelector(".b-pay-account");
   const payPlaceholder = tr.querySelector(".b-pay-placeholder");
-
-  const allProdOptions = [...prodSelect.options].map((opt) => ({
-    value: opt.value,
-    text: opt.textContent,
-    dataset: { ...opt.dataset },
-    selected: opt.selected
-  }));
-
-  if (prodSearchInput) {
-    prodSearchInput.addEventListener("input", () => {
-      const query = normalizeMatchText(prodSearchInput.value);
-      const currentVal = prodSelect.value;
-
-      const filtered = allProdOptions.filter((item, idx) => {
-        if (idx === 0 || !item.value) return true;
-        if (!query) return true;
-        return normalizeMatchText(item.text).includes(query);
-      });
-
-      prodSelect.innerHTML = filtered
-        .map((item) => {
-          const attrs = Object.entries(item.dataset || {})
-            .map(([k, v]) => `data-${k}="${escapeHtml(v)}"`)
-            .join(" ");
-          return `<option value="${escapeHtml(item.value)}" ${attrs}>${escapeHtml(item.text)}</option>`;
-        })
-        .join("");
-
-      if (currentVal && [...prodSelect.options].some((o) => o.value === currentVal)) {
-        prodSelect.value = currentVal;
-      }
-    });
-  }
 
   vendorSelect.addEventListener("change", () => {
     const vOpt = vendorSelect.options[vendorSelect.selectedIndex];
