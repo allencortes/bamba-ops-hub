@@ -1100,7 +1100,8 @@ function bindEvents() {
   if ($("cancelPay")) $("cancelPay").onclick = () => toggleModal("payModal", false);
   if ($("btnCopyPayRef")) {
     $("btnCopyPayRef").onclick = (e) => {
-      const refText = $("payOpName")?.textContent || "";
+      const rawText = ($("payOpName")?.textContent || "").trim();
+const refText = rawText.replace(/\s*Books PO.*$/i, "").trim();
       window.copyText(e, refText, "Reference");
     };
   }
