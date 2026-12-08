@@ -1,4 +1,4 @@
-// OPS Hub v2.3.1 — core.js: Constants, State, Utilities, Extra Filters, Zoho Books PO Links & Bootloader
+// OPS Hub v2.4 — core.js: Constants, State, Utilities, Extra Filters, Zoho Books PO Links & Bootloader
 const CHECKLIST_FIELD_API = "OPS_Service_Checklist_Data";
 const OP_NOTES_FIELD_API = "OPS_Operations_Notes_Data";
 const GROUP_HOTEL_TRACKING_FIELD_API = "Group_Hotel_Tracking";
@@ -27,7 +27,7 @@ const OPERATIONS_STAGES = [
   "Booking Confirmation Sent"
 ];
 
-const HOTEL_STATUS_KEYS = ["all", "cnf", "rl", "noAll"];
+const HOTEL_ALLOC_STATUS_VALUES = ["", "CONFIRMED", "NO_ALLOCATION"];
 
 const STATE = {
   bookings: [],
@@ -214,25 +214,46 @@ function isGroupHotelTrackingEnabled(dealRecord) {
   if (raw === true || raw === 1) return true;
   if (typeof raw === "string") {
     const clean = raw.trim().toLowerCase();
-    return clean === "true" || clean === "1" || clean === "yes" || clean === "si" || clean === "sí";
+    if (clean === "true" || clean === "1" || clean === "yes" || clean === "si" || clean === "sí") return true;
+  }
+  const dealId = dealRecord.id;
+  if (dealId && STATE.checklistByDeal[dealId]?.items?.some((it) => {
+    const alloc = normalizeHotelAllocationFlags(it.hotelAlloc);
+    return Boolean(alloc.status);
+  })) {
+    return true;
   }
   return false;
 }
 
 function normalizeHotelAllocationFlags(rawFlags) {
   const base = {
-    all: false,
-    cnf: false,
-    rl: false,
-    noAll: false
+    status: "", // "" | "CONFIRMED" | "NO_ALLOCATION"
+    rlDeadline: "",
+    rlSent: false
   };
   if (!rawFlags || typeof rawFlags !== "object") return base;
-  return {
-    all: Boolean(rawFlags.all),
-    cnf: Boolean(rawFlags.cnf),
-    rl: Boolean(rawFlags.rl),
-    noAll: Boolean(rawFlags.noAll)
-  };
+
+  if (typeof rawFlags.status === "string" && HOTEL_ALLOC_STATUS_VALUES.includes(rawFlags.status)) {
+    return {
+      status: rawFlags.status,
+      rlDeadline: rawFlags.status === "CONFIRMED" ? toIsoDateInput(rawFlags.rlDeadline) : "",
+      rlSent: rawFlags.status === "CONFIRMED" ? Boolean(rawFlags.rlSent) : false
+    };
+  }
+
+  // Backward compatibility with legacy boolean flags { all, cnf, rl, noAll }
+  if (rawFlags.noAll) {
+    return { status: "NO_ALLOCATION", rlDeadline: "", rlSent: false };
+  }
+  if (rawFlags.all || rawFlags.cnf || rawFlags.rl) {
+    return {
+      status: "CONFIRMED",
+      rlDeadline: toIsoDateInput(rawFlags.rlDeadline),
+      rlSent: Boolean(rawFlags.rl || rawFlags.rlSent)
+    };
+  }
+  return base;
 }
 
 function getDefaultDateWindow() {
@@ -745,14 +766,14 @@ function serializeChecklistData(items) {
       metaTags.push(`Cost:${parseFloat(item.estCost)}`);
     }
 
-    const hFlags = normalizeHotelAllocationFlags(item.hotelAlloc);
-    const activeAllocCodes = [];
-    if (hFlags.all) activeAllocCodes.push("ALL");
-    if (hFlags.cnf) activeAllocCodes.push("CNF");
-    if (hFlags.rl) activeAllocCodes.push("RL");
-    if (hFlags.noAll) activeAllocCodes.push("NO-ALL");
-    if (activeAllocCodes.length) {
-      metaTags.push(`Alloc:${activeAllocCodes.join(",")}`);
+    const hAlloc = normalizeHotelAllocationFlags(item.hotelAlloc);
+    if (hAlloc.status === "NO_ALLOCATION") {
+      metaTags.push("Alloc:NO-ALL");
+    } else if (hAlloc.status === "CONFIRMED") {
+      const allocParts = ["CNF"];
+      if (hAlloc.rlDeadline) allocParts.push(hAlloc.rlDeadline);
+      if (hAlloc.rlSent) allocParts.push("RL");
+      metaTags.push(`Alloc:${allocParts.join("|")}`);
     }
 
     const metaBlock = metaTags.length ? ` [${metaTags.join(" ; ")}]` : "";
@@ -782,7 +803,7 @@ function parseChecklistContent(rawContent) {
     let checkOutDate = "";
     let supplier = "";
     let estCost = "";
-    const hotelAlloc = normalizeHotelAllocationFlags(null);
+    let hotelAlloc = normalizeHotelAllocationFlags(null);
 
     const metaMatch = rest.match(/\s+\[([^\]]+)\]\s*$/);
     if (metaMatch) {
@@ -793,11 +814,38 @@ function parseChecklistContent(rawContent) {
         else if (/^Sup:/i.test(part)) supplier = part.slice(4).trim();
         else if (/^Cost:/i.test(part)) estCost = part.slice(5).trim();
         else if (/^Alloc:/i.test(part)) {
-          const codes = part.slice(6).split(",").map((c) => c.trim().toUpperCase());
-          if (codes.includes("ALL")) hotelAlloc.all = true;
-          if (codes.includes("CNF")) hotelAlloc.cnf = true;
-          if (codes.includes("RL")) hotelAlloc.rl = true;
-          if (codes.includes("NO-ALL") || codes.includes("NOALL")) hotelAlloc.noAll = true;
+          const rawAlloc = part.slice(6).trim();
+          if (rawAlloc.includes("|")) {
+            const segments = rawAlloc.split("|").map((s) => s.trim());
+            const statusSeg = (segments[0] || "").toUpperCase();
+            if (statusSeg === "NO-ALL" || statusSeg === "NOALL") {
+              hotelAlloc = normalizeHotelAllocationFlags({ status: "NO_ALLOCATION" });
+            } else if (statusSeg === "CNF" || statusSeg === "ALL" || statusSeg === "CONFIRMED") {
+              let rlDeadline = "";
+              let rlSent = false;
+              segments.slice(1).forEach((seg) => {
+                if (/^RL$/i.test(seg)) rlSent = true;
+                else if (parseDateSafe(seg)) rlDeadline = toIsoDateInput(seg);
+              });
+              hotelAlloc = normalizeHotelAllocationFlags({
+                status: "CONFIRMED",
+                rlDeadline,
+                rlSent
+              });
+            }
+          } else {
+            // Legacy comma-separated format support (ALL,CNF,RL,NO-ALL)
+            const codes = rawAlloc.split(",").map((c) => c.trim().toUpperCase());
+            if (codes.includes("NO-ALL") || codes.includes("NOALL")) {
+              hotelAlloc = normalizeHotelAllocationFlags({ status: "NO_ALLOCATION" });
+            } else if (codes.includes("ALL") || codes.includes("CNF") || codes.includes("RL")) {
+              hotelAlloc = normalizeHotelAllocationFlags({
+                status: "CONFIRMED",
+                rlDeadline: "",
+                rlSent: codes.includes("RL")
+              });
+            }
+          }
         }
       });
     }
