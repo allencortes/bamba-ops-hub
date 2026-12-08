@@ -612,28 +612,28 @@ window.downloadCrmAttachment = async function (e, dealId, attachmentId, fileName
         if (mime.includes("application/json")) {
           const jsonText = await fileRes.text();
           console.warn("Zoho getFile returned JSON payload instead of file:", jsonText);
-        } else {
-          const blobUrl = URL.createObjectURL(fileRes);
-          const a = document.createElement("a");
-          a.href = blobUrl;
-          a.download = fileName || "attachment";
-          document.body.appendChild(a);
-          a.click();
-          a.remove();
-          setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+          showToast("Could not download attachment directly from Hub.");
           return;
         }
+        const blobUrl = URL.createObjectURL(fileRes);
+        const a = document.createElement("a");
+        a.href = blobUrl;
+        a.download = fileName || "attachment";
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(blobUrl), 5000);
+        return;
       }
     }
   } catch (err) {
     if (err instanceof Blob) {
       err.text().then((txt) => console.warn("Zoho getFile error blob detail:", txt)).catch(() => {});
     } else {
-      console.warn("Direct file download fallback to CRM tab:", err);
+      console.warn("Direct attachment download failed:", err);
     }
   }
-  showToast("Opening Booking in Zoho CRM to view/download attachment...");
-  window.openDealInCrm(null, dealId);
+  showToast(`Direct download unavailable for ${fileName || "attachment"}.`);
 };
 
 function getPlatformBadgeHtml(platform) {
