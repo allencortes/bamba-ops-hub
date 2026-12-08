@@ -601,12 +601,31 @@ async function uploadFileToDealAttachment(dealId, file) {
   });
 }
 
+function resolveZohoFileDownloadId(dealId, attachmentId) {
+  if (!attachmentId) return "";
+  const idStr = String(attachmentId);
+
+  const dealAtts = STATE.attachmentsByDeal[dealId] || [];
+  const dealMatch = dealAtts.find((a) => String(a?.id || "") === idStr || String(a?.$file_id || "") === idStr);
+  if (dealMatch?.$file_id) return String(dealMatch.$file_id);
+
+  const notes = STATE.notesByDeal[dealId] || [];
+  for (const note of notes) {
+    const noteAtts = note?.$attachments || note?.Attachments || [];
+    const noteMatch = noteAtts.find((a) => String(a?.id || "") === idStr || String(a?.$file_id || "") === idStr);
+    if (noteMatch?.$file_id) return String(noteMatch.$file_id);
+  }
+
+  return idStr;
+}
+
 window.downloadCrmAttachment = async function (e, dealId, attachmentId, fileName) {
   if (e) e.stopPropagation();
   try {
-    if (window.ZOHO && ZOHO.CRM && ZOHO.CRM.API && typeof ZOHO.CRM.API.getFile === "function" && attachmentId) {
+    const targetFileId = resolveZohoFileDownloadId(dealId, attachmentId);
+    if (window.ZOHO && ZOHO.CRM && ZOHO.CRM.API && typeof ZOHO.CRM.API.getFile === "function" && targetFileId) {
       showToast(`Downloading ${fileName || "attachment"}...`);
-      const fileRes = await ZOHO.CRM.API.getFile({ id: attachmentId });
+      const fileRes = await ZOHO.CRM.API.getFile({ id: targetFileId });
       if (fileRes instanceof Blob && fileRes.size > 0) {
         const mime = String(fileRes.type || "").toLowerCase();
         if (mime.includes("application/json")) {
