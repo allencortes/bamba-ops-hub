@@ -298,6 +298,14 @@ function getQuickWindowDateRange(windowKey) {
     const end = new Date(today.getFullYear(), today.getMonth() + 2, 0);
     return { fromIso: toIsoDateInput(start), toIso: toIsoDateInput(end) };
   }
+  if (windowKey === "NEXT_6_MONTHS") {
+    const end = new Date(today.getFullYear(), today.getMonth() + 6, today.getDate());
+    return { fromIso: toIsoDateInput(today), toIso: toIsoDateInput(end) };
+  }
+  if (windowKey === "NEXT_12_MONTHS") {
+    const end = new Date(today.getFullYear() + 1, today.getMonth(), today.getDate());
+    return { fromIso: toIsoDateInput(today), toIso: toIsoDateInput(end) };
+  }
   return null;
 }
 
