@@ -1,4 +1,4 @@
-// OPS Hub v2.3 — bookings.js: Deals Loading, Filtering (Duration & 100% Visibility), Accordion Rendering, Passengers, Notes, Checklist & Finance
+// OPS Hub v2.4 — bookings.js: Deals Loading, Filtering (Duration & 100% Visibility), Accordion Rendering, Passengers, Notes, Checklist & Finance
 function buildDealsCriteria(stage, sinceDate, toDate) {
   const parts = [`(Stage:equals:${stage})`];
 
@@ -434,45 +434,38 @@ window.updateBookingOpsStage = async function (e, dealId, newStage) {
   }
 };
 
-// --- GROUP HOTEL ALLOCATION CHECKLIST & PROGRESS HELPERS ---
+// --- GROUP HOTEL ALLOCATION DROPDOWN, DEADLINE & PROGRESS HELPERS ---
 function computeGroupHotelTrackingSummary(dealId) {
   const checklistItems = STATE.checklistByDeal[dealId]?.items || [];
   const hotelItems = checklistItems.filter((it) => isHotelService(it.service, it.checkOutDate));
 
-  let allCount = 0;
-  let cnfCount = 0;
-  let rlCount = 0;
+  let confirmedCount = 0;
+  let rlSentCount = 0;
   let noAllCount = 0;
   let completedMilestones = 0;
 
   hotelItems.forEach((it) => {
-    const flags = normalizeHotelAllocationFlags(it.hotelAlloc);
-    if (flags.all) {
-      allCount++;
+    const alloc = normalizeHotelAllocationFlags(it.hotelAlloc);
+    if (alloc.status === "CONFIRMED") {
+      confirmedCount++;
       completedMilestones++;
-    }
-    if (flags.cnf) {
-      cnfCount++;
-      completedMilestones++;
-    }
-    if (flags.rl) {
-      rlCount++;
-      completedMilestones++;
-    }
-    if (flags.noAll) {
+      if (alloc.rlSent) {
+        rlSentCount++;
+        completedMilestones++;
+      }
+    } else if (alloc.status === "NO_ALLOCATION") {
       noAllCount++;
     }
   });
 
   const hotelsCount = hotelItems.length;
-  const totalMilestones = hotelsCount * 3;
+  const totalMilestones = hotelsCount * 2;
   const percent = totalMilestones > 0 ? Math.min(100, Math.round((completedMilestones / totalMilestones) * 100)) : 0;
 
   return {
     hotelsCount,
-    allCount,
-    cnfCount,
-    rlCount,
+    confirmedCount,
+    rlSentCount,
     noAllCount,
     completedMilestones,
     totalMilestones,
@@ -480,9 +473,9 @@ function computeGroupHotelTrackingSummary(dealId) {
   };
 }
 
-window.toggleHotelAllocationFlag = async function (e, dealId, itemId, flagKey) {
+window.updateHotelAllocationStatus = async function (e, dealId, itemId, newStatus) {
   if (e) e.stopPropagation();
-  if (!HOTEL_STATUS_KEYS.includes(flagKey)) return;
+  if (!HOTEL_ALLOC_STATUS_VALUES.includes(newStatus)) return;
 
   const entry = STATE.checklistByDeal[dealId];
   if (!entry || !Array.isArray(entry.items)) return;
@@ -490,69 +483,131 @@ window.toggleHotelAllocationFlag = async function (e, dealId, itemId, flagKey) {
   const item = entry.items.find((it) => it.id === itemId);
   if (!item) return;
 
-  const flags = normalizeHotelAllocationFlags(item.hotelAlloc);
-  flags[flagKey] = !flags[flagKey];
-  item.hotelAlloc = flags;
+  const currentAlloc = normalizeHotelAllocationFlags(item.hotelAlloc);
+  item.hotelAlloc = normalizeHotelAllocationFlags({
+    status: newStatus,
+    rlDeadline: newStatus === "CONFIRMED" ? currentAlloc.rlDeadline : "",
+    rlSent: newStatus === "CONFIRMED" ? currentAlloc.rlSent : false
+  });
 
   renderBookingsAccordion();
 
   try {
     await persistChecklistToCrm(dealId, entry.items);
     const labelMap = {
-      all: "ALL",
-      cnf: "CNF",
-      rl: "RL",
-      noAll: "NO-ALL"
+      "": "Pending",
+      CONFIRMED: "Allocation Confirmed",
+      NO_ALLOCATION: "No Allocation"
     };
-    showToast(`${labelMap[flagKey]} updated for "${item.service}"`);
+    showToast(`${labelMap[newStatus]} set for "${item.service}"`);
   } catch (err) {
-    console.error("Error persisting hotel allocation flag:", err);
-    showToast("Could not save hotel allocation check.");
+    console.error("Error persisting hotel allocation status:", err);
+    showToast("Could not save hotel allocation status.");
+  }
+};
+
+window.updateHotelRoomingDeadline = async function (e, dealId, itemId, deadlineIso) {
+  if (e) e.stopPropagation();
+  const entry = STATE.checklistByDeal[dealId];
+  if (!entry || !Array.isArray(entry.items)) return;
+
+  const item = entry.items.find((it) => it.id === itemId);
+  if (!item) return;
+
+  const currentAlloc = normalizeHotelAllocationFlags(item.hotelAlloc);
+  item.hotelAlloc = normalizeHotelAllocationFlags({
+    status: "CONFIRMED",
+    rlDeadline: deadlineIso ? toIsoDateInput(deadlineIso) : "",
+    rlSent: currentAlloc.rlSent
+  });
+
+  renderBookingsAccordion();
+
+  try {
+    await persistChecklistToCrm(dealId, entry.items);
+    showToast(`Rooming List deadline updated for "${item.service}"`);
+  } catch (err) {
+    console.error("Error persisting rooming list deadline:", err);
+    showToast("Could not save rooming list deadline.");
+  }
+};
+
+window.toggleHotelRoomingSent = async function (e, dealId, itemId, isSent) {
+  if (e) e.stopPropagation();
+  const entry = STATE.checklistByDeal[dealId];
+  if (!entry || !Array.isArray(entry.items)) return;
+
+  const item = entry.items.find((it) => it.id === itemId);
+  if (!item) return;
+
+  const currentAlloc = normalizeHotelAllocationFlags(item.hotelAlloc);
+  item.hotelAlloc = normalizeHotelAllocationFlags({
+    status: "CONFIRMED",
+    rlDeadline: currentAlloc.rlDeadline,
+    rlSent: Boolean(isSent)
+  });
+
+  renderBookingsAccordion();
+
+  try {
+    await persistChecklistToCrm(dealId, entry.items);
+    showToast(`Rooming List marked as ${isSent ? "Sent" : "Not Sent"} for "${item.service}"`);
+  } catch (err) {
+    console.error("Error persisting rooming list sent status:", err);
+    showToast("Could not save rooming list status.");
   }
 };
 
 function renderHotelAllocationControlsHtml(dealId, item) {
-  const flags = normalizeHotelAllocationFlags(item.hotelAlloc);
-  const pills = [
-    {
-      key: "all",
-      code: "ALL",
-      title: "Allocations pactadas (Negotiated / Blocked)",
-      activeClass: "is-on-all"
-    },
-    {
-      key: "cnf",
-      code: "CNF",
-      title: "Confirmado (Confirmed with hotel)",
-      activeClass: "is-on-cnf"
-    },
-    {
-      key: "rl",
-      code: "RL",
-      title: "Rooming list enviada (Rooming list sent)",
-      activeClass: "is-on-rl"
-    },
-    {
-      key: "noAll",
-      code: "NO-ALL",
-      title: "Sin allocation disponible (No allocation / alert)",
-      activeClass: "is-on-noall"
-    }
-  ];
+  const alloc = normalizeHotelAllocationFlags(item.hotelAlloc);
+  const selectCls = alloc.status === "CONFIRMED"
+    ? "is-confirmed"
+    : (alloc.status === "NO_ALLOCATION" ? "is-noall" : "");
 
-  const buttonsHtml = pills.map((p) => {
-    const isActive = Boolean(flags[p.key]);
-    return `
-      <button
-        type="button"
-        class="grp-alloc-btn ${isActive ? `active ${p.activeClass}` : ""}"
-        title="${escapeHtml(p.title)}"
-        onclick="toggleHotelAllocationFlag(event, '${dealId}', '${item.id}', '${p.key}')"
-      >${p.code}</button>
-    `;
-  }).join("");
+  const confirmedControlsHtml = alloc.status === "CONFIRMED"
+    ? `
+      <label class="grp-rl-deadline-label" onclick="event.stopPropagation();">
+        <span>Rooming List Deadline:</span>
+        <input
+          type="date"
+          class="plan-date-input grp-rl-date-input"
+          value="${escapeHtml(alloc.rlDeadline)}"
+          title="Rooming List Deadline"
+          onclick="event.stopPropagation()"
+          onchange="updateHotelRoomingDeadline(event, '${dealId}', '${item.id}', this.value)"
+        />
+      </label>
+      <label class="grp-rl-sent-pill ${alloc.rlSent ? "is-sent" : "is-not-sent"}" onclick="event.stopPropagation();">
+        <input
+          type="checkbox"
+          ${alloc.rlSent ? "checked" : ""}
+          onchange="toggleHotelRoomingSent(event, '${dealId}', '${item.id}', this.checked)"
+        />
+        <span>${alloc.rlSent ? "✓ Sent" : "Not Sent"}</span>
+      </label>
+    `
+    : "";
 
-  return `<div class="grp-alloc-strip" onclick="event.stopPropagation();">${buttonsHtml}</div>`;
+  const noAllBannerHtml = alloc.status === "NO_ALLOCATION"
+    ? `<span class="grp-noall-alert">🚨 No Allocation — Action Required</span>`
+    : "";
+
+  return `
+    <div class="grp-alloc-strip" onclick="event.stopPropagation();">
+      <select
+        class="grp-alloc-select ${selectCls}"
+        title="Hotel Allocation Status"
+        onclick="event.stopPropagation()"
+        onchange="updateHotelAllocationStatus(event, '${dealId}', '${item.id}', this.value)"
+      >
+        <option value="" ${alloc.status === "" ? "selected" : ""}>-- Allocation Status --</option>
+        <option value="CONFIRMED" ${alloc.status === "CONFIRMED" ? "selected" : ""}>Allocation Confirmed</option>
+        <option value="NO_ALLOCATION" ${alloc.status === "NO_ALLOCATION" ? "selected" : ""}>No Allocation</option>
+      </select>
+      ${confirmedControlsHtml}
+      ${noAllBannerHtml}
+    </div>
+  `;
 }
 
 function renderBookingsAccordion() {
@@ -576,6 +631,7 @@ function renderBookingsAccordion() {
     const durationDays = getBookingDurationDays(full);
     const groupHotelActive = isGroupHotelTrackingEnabled(full);
     const groupHotelSummary = groupHotelActive ? computeGroupHotelTrackingSummary(b.id) : null;
+    const hasExternalNoAllAlert = Boolean(groupHotelSummary && groupHotelSummary.noAllCount > 0);
 
     const stageOptionsHtml = [
       `<option value="" ${!currentStage ? "selected" : ""}>- None -</option>`,
@@ -589,6 +645,10 @@ function renderBookingsAccordion() {
     const isOpsResolved = Array.isArray(loadedOps) || checklistItems.length > 0;
     let isComplete100 = false;
 
+    const externalNoAllBadge = hasExternalNoAllAlert
+      ? `<span class="grp-noall-alert" title="Missing hotel allocation in group trip">🚨 ${groupHotelSummary.noAllCount} NO-ALL</span>`
+      : "";
+
     const progressHtml = isOpsResolved
       ? (() => {
           const prog = computeOperationsProgress(loadedOps || [], b.id);
@@ -596,23 +656,27 @@ function renderBookingsAccordion() {
           const badgeCls = prog.percent === 100
             ? "badge-ok"
             : (prog.percent > 0 ? "badge-info" : (prog.totalServices === 0 ? "badge-danger" : "badge-warn"));
-          const groupAlertBadge = (groupHotelSummary && groupHotelSummary.noAllCount > 0)
-            ? `<span class="grp-noall-alert">🚨 ${groupHotelSummary.noAllCount} NO-ALL</span>`
-            : "";
           return `
-            <span class="badge ${badgeCls}">${prog.percent}% (${prog.bookedServices}/${prog.totalServices} booked)</span>
-            ${groupAlertBadge}
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+              ${externalNoAllBadge}
+              <span class="badge ${badgeCls}">${prog.percent}% (${prog.bookedServices}/${prog.totalServices} booked)</span>
+            </div>
             <span class="subtitle" style="font-size:11px; white-space:nowrap;">${prog.confirmedServices}/${prog.totalServices} conf · ${prog.paidServices}/${prog.totalServices} paid</span>
           `;
         })()
       : (() => {
           const storedPct = getBookingProgressPercent(b);
           if (storedPct === 100) isComplete100 = true;
-          return `<span class="subtitle" style="font-size:11px;">Calculating %...</span>`;
+          return `
+            <div style="display:flex; align-items:center; gap:6px; flex-wrap:wrap; justify-content:flex-end;">
+              ${externalNoAllBadge}
+              <span class="subtitle" style="font-size:11px;">Calculating %...</span>
+            </div>
+          `;
         })();
 
     return `
-      <div class="accordion-item ${isComplete100 ? "is-complete" : ""} ${isExpanded ? "expanded" : ""}" id="acc_${b.id}">
+      <div class="accordion-item ${isComplete100 ? "is-complete" : ""} ${hasExternalNoAllAlert ? "has-noall-card" : ""} ${isExpanded ? "expanded" : ""}" id="acc_${b.id}">
         <div class="accordion-header" onclick="toggleBookingAccordion('${b.id}')">
           <div class="acc-id-col">
             <span class="mono"><strong>#${escapeHtml(full.Booking_Number || "N/A")}</strong></span>
@@ -2125,9 +2189,8 @@ function renderExpandedBookingBody(b) {
       groupHotelSummaryHtml = `
         <div class="grp-hotel-summary-box ${gh.noAllCount > 0 ? "has-noall" : ""}">
           <span>🏨 Hotels: <strong>${gh.percent}%</strong> (${gh.completedMilestones}/${gh.totalMilestones})</span>
-          <span class="grp-hotel-stat">ALL: <strong>${gh.allCount}/${gh.hotelsCount}</strong></span>
-          <span class="grp-hotel-stat">CNF: <strong>${gh.cnfCount}/${gh.hotelsCount}</strong></span>
-          <span class="grp-hotel-stat">RL: <strong>${gh.rlCount}/${gh.hotelsCount}</strong></span>
+          <span class="grp-hotel-stat">Confirmed: <strong>${gh.confirmedCount}/${gh.hotelsCount}</strong></span>
+          <span class="grp-hotel-stat">RL Sent: <strong>${gh.rlSentCount}/${gh.hotelsCount}</strong></span>
           ${noAllPill}
         </div>
       `;
@@ -2196,9 +2259,9 @@ function renderExpandedBookingBody(b) {
         const isHotel = isHotelService(it.service, it.checkOutDate);
         const nights = calcHotelNights(it.date, it.checkOutDate);
         const hasEstCost = it.estCost !== undefined && it.estCost !== null && it.estCost !== "" && !isNaN(parseFloat(it.estCost));
-        const hotelFlags = normalizeHotelAllocationFlags(it.hotelAlloc);
+        const hotelAlloc = normalizeHotelAllocationFlags(it.hotelAlloc);
         const showHotelAlloc = groupHotelActive && isHotel;
-        const rowNoAllAlert = showHotelAlloc && hotelFlags.noAll;
+        const rowNoAllAlert = showHotelAlloc && hotelAlloc.status === "NO_ALLOCATION";
 
         const dateCellHtml = isHotel
           ? `
