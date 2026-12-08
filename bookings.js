@@ -1,4 +1,4 @@
-// OPS Hub v2.4 — bookings.js: Deals Loading, Filtering (Duration & 100% Visibility), Accordion Rendering, Passengers, Notes, Checklist & Finance
+// OPS Hub v2.4.1 — bookings.js: Deals Loading, Filtering (Duration & 100% Visibility), Accordion Rendering, Passengers, Notes, Checklist & Finance
 function buildDealsCriteria(stage, sinceDate, toDate) {
   const parts = [`(Stage:equals:${stage})`];
 
@@ -439,15 +439,15 @@ function computeGroupHotelTrackingSummary(dealId) {
   const checklistItems = STATE.checklistByDeal[dealId]?.items || [];
   const hotelItems = checklistItems.filter((it) => isHotelService(it.service, it.checkOutDate));
 
-  let confirmedCount = 0;
+  let securedCount = 0;
   let rlSentCount = 0;
   let noAllCount = 0;
   let completedMilestones = 0;
 
   hotelItems.forEach((it) => {
     const alloc = normalizeHotelAllocationFlags(it.hotelAlloc);
-    if (alloc.status === "CONFIRMED") {
-      confirmedCount++;
+    if (alloc.status === "CONFIRMED" || alloc.status === "BOOKED") {
+      securedCount++;
       completedMilestones++;
       if (alloc.rlSent) {
         rlSentCount++;
@@ -464,7 +464,7 @@ function computeGroupHotelTrackingSummary(dealId) {
 
   return {
     hotelsCount,
-    confirmedCount,
+    securedCount,
     rlSentCount,
     noAllCount,
     completedMilestones,
@@ -484,10 +484,11 @@ window.updateHotelAllocationStatus = async function (e, dealId, itemId, newStatu
   if (!item) return;
 
   const currentAlloc = normalizeHotelAllocationFlags(item.hotelAlloc);
+  const keepsRl = newStatus === "CONFIRMED" || newStatus === "BOOKED";
   item.hotelAlloc = normalizeHotelAllocationFlags({
     status: newStatus,
-    rlDeadline: newStatus === "CONFIRMED" ? currentAlloc.rlDeadline : "",
-    rlSent: newStatus === "CONFIRMED" ? currentAlloc.rlSent : false
+    rlDeadline: keepsRl ? currentAlloc.rlDeadline : "",
+    rlSent: keepsRl ? currentAlloc.rlSent : false
   });
 
   renderBookingsAccordion();
@@ -497,6 +498,7 @@ window.updateHotelAllocationStatus = async function (e, dealId, itemId, newStatu
     const labelMap = {
       "": "Pending",
       CONFIRMED: "Allocation Confirmed",
+      BOOKED: "Booked",
       NO_ALLOCATION: "No Allocation"
     };
     showToast(`${labelMap[newStatus]} set for "${item.service}"`);
@@ -515,8 +517,9 @@ window.updateHotelRoomingDeadline = async function (e, dealId, itemId, deadlineI
   if (!item) return;
 
   const currentAlloc = normalizeHotelAllocationFlags(item.hotelAlloc);
+  const activeStatus = currentAlloc.status === "BOOKED" ? "BOOKED" : "CONFIRMED";
   item.hotelAlloc = normalizeHotelAllocationFlags({
-    status: "CONFIRMED",
+    status: activeStatus,
     rlDeadline: deadlineIso ? toIsoDateInput(deadlineIso) : "",
     rlSent: currentAlloc.rlSent
   });
@@ -541,8 +544,9 @@ window.toggleHotelRoomingSent = async function (e, dealId, itemId, isSent) {
   if (!item) return;
 
   const currentAlloc = normalizeHotelAllocationFlags(item.hotelAlloc);
+  const activeStatus = currentAlloc.status === "BOOKED" ? "BOOKED" : "CONFIRMED";
   item.hotelAlloc = normalizeHotelAllocationFlags({
-    status: "CONFIRMED",
+    status: activeStatus,
     rlDeadline: currentAlloc.rlDeadline,
     rlSent: Boolean(isSent)
   });
@@ -562,9 +566,12 @@ function renderHotelAllocationControlsHtml(dealId, item) {
   const alloc = normalizeHotelAllocationFlags(item.hotelAlloc);
   const selectCls = alloc.status === "CONFIRMED"
     ? "is-confirmed"
-    : (alloc.status === "NO_ALLOCATION" ? "is-noall" : "");
+    : (alloc.status === "BOOKED"
+      ? "is-booked"
+      : (alloc.status === "NO_ALLOCATION" ? "is-noall" : ""));
 
-  const confirmedControlsHtml = alloc.status === "CONFIRMED"
+  const showRlControls = alloc.status === "CONFIRMED" || alloc.status === "BOOKED";
+  const rlControlsHtml = showRlControls
     ? `
       <label class="grp-rl-deadline-label" onclick="event.stopPropagation();">
         <span>Rooming List Deadline:</span>
@@ -602,9 +609,10 @@ function renderHotelAllocationControlsHtml(dealId, item) {
       >
         <option value="" ${alloc.status === "" ? "selected" : ""}>-- Allocation Status --</option>
         <option value="CONFIRMED" ${alloc.status === "CONFIRMED" ? "selected" : ""}>Allocation Confirmed</option>
+        <option value="BOOKED" ${alloc.status === "BOOKED" ? "selected" : ""}>Booked</option>
         <option value="NO_ALLOCATION" ${alloc.status === "NO_ALLOCATION" ? "selected" : ""}>No Allocation</option>
       </select>
-      ${confirmedControlsHtml}
+      ${rlControlsHtml}
       ${noAllBannerHtml}
     </div>
   `;
@@ -2189,7 +2197,7 @@ function renderExpandedBookingBody(b) {
       groupHotelSummaryHtml = `
         <div class="grp-hotel-summary-box ${gh.noAllCount > 0 ? "has-noall" : ""}">
           <span>🏨 Hotels: <strong>${gh.percent}%</strong> (${gh.completedMilestones}/${gh.totalMilestones})</span>
-          <span class="grp-hotel-stat">Confirmed: <strong>${gh.confirmedCount}/${gh.hotelsCount}</strong></span>
+          <span class="grp-hotel-stat">Conf/Booked: <strong>${gh.securedCount}/${gh.hotelsCount}</strong></span>
           <span class="grp-hotel-stat">RL Sent: <strong>${gh.rlSentCount}/${gh.hotelsCount}</strong></span>
           ${noAllPill}
         </div>
