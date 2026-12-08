@@ -1,4 +1,4 @@
-// OPS Hub v2.4 — core.js: Constants, State, Utilities, Extra Filters, Zoho Books PO Links & Bootloader
+// OPS Hub v2.4.1 — core.js: Constants, State, Utilities, Extra Filters, Zoho Books PO Links & Bootloader
 const CHECKLIST_FIELD_API = "OPS_Service_Checklist_Data";
 const OP_NOTES_FIELD_API = "OPS_Operations_Notes_Data";
 const GROUP_HOTEL_TRACKING_FIELD_API = "Group_Hotel_Tracking";
@@ -27,7 +27,7 @@ const OPERATIONS_STAGES = [
   "Booking Confirmation Sent"
 ];
 
-const HOTEL_ALLOC_STATUS_VALUES = ["", "CONFIRMED", "NO_ALLOCATION"];
+const HOTEL_ALLOC_STATUS_VALUES = ["", "CONFIRMED", "BOOKED", "NO_ALLOCATION"];
 
 const STATE = {
   bookings: [],
@@ -228,17 +228,18 @@ function isGroupHotelTrackingEnabled(dealRecord) {
 
 function normalizeHotelAllocationFlags(rawFlags) {
   const base = {
-    status: "", // "" | "CONFIRMED" | "NO_ALLOCATION"
+    status: "", // "" | "CONFIRMED" | "BOOKED" | "NO_ALLOCATION"
     rlDeadline: "",
     rlSent: false
   };
   if (!rawFlags || typeof rawFlags !== "object") return base;
 
   if (typeof rawFlags.status === "string" && HOTEL_ALLOC_STATUS_VALUES.includes(rawFlags.status)) {
+    const hasRlTracking = rawFlags.status === "CONFIRMED" || rawFlags.status === "BOOKED";
     return {
       status: rawFlags.status,
-      rlDeadline: rawFlags.status === "CONFIRMED" ? toIsoDateInput(rawFlags.rlDeadline) : "",
-      rlSent: rawFlags.status === "CONFIRMED" ? Boolean(rawFlags.rlSent) : false
+      rlDeadline: hasRlTracking ? toIsoDateInput(rawFlags.rlDeadline) : "",
+      rlSent: hasRlTracking ? Boolean(rawFlags.rlSent) : false
     };
   }
 
@@ -769,8 +770,9 @@ function serializeChecklistData(items) {
     const hAlloc = normalizeHotelAllocationFlags(item.hotelAlloc);
     if (hAlloc.status === "NO_ALLOCATION") {
       metaTags.push("Alloc:NO-ALL");
-    } else if (hAlloc.status === "CONFIRMED") {
-      const allocParts = ["CNF"];
+    } else if (hAlloc.status === "CONFIRMED" || hAlloc.status === "BOOKED") {
+      const statusCode = hAlloc.status === "BOOKED" ? "BKD" : "CNF";
+      const allocParts = [statusCode];
       if (hAlloc.rlDeadline) allocParts.push(hAlloc.rlDeadline);
       if (hAlloc.rlSent) allocParts.push("RL");
       metaTags.push(`Alloc:${allocParts.join("|")}`);
@@ -820,7 +822,8 @@ function parseChecklistContent(rawContent) {
             const statusSeg = (segments[0] || "").toUpperCase();
             if (statusSeg === "NO-ALL" || statusSeg === "NOALL") {
               hotelAlloc = normalizeHotelAllocationFlags({ status: "NO_ALLOCATION" });
-            } else if (statusSeg === "CNF" || statusSeg === "ALL" || statusSeg === "CONFIRMED") {
+            } else if (statusSeg === "BKD" || statusSeg === "BOOKED" || statusSeg === "CNF" || statusSeg === "ALL" || statusSeg === "CONFIRMED") {
+              const normalizedStatus = (statusSeg === "BKD" || statusSeg === "BOOKED") ? "BOOKED" : "CONFIRMED";
               let rlDeadline = "";
               let rlSent = false;
               segments.slice(1).forEach((seg) => {
@@ -828,22 +831,31 @@ function parseChecklistContent(rawContent) {
                 else if (parseDateSafe(seg)) rlDeadline = toIsoDateInput(seg);
               });
               hotelAlloc = normalizeHotelAllocationFlags({
-                status: "CONFIRMED",
+                status: normalizedStatus,
                 rlDeadline,
                 rlSent
               });
             }
           } else {
-            // Legacy comma-separated format support (ALL,CNF,RL,NO-ALL)
-            const codes = rawAlloc.split(",").map((c) => c.trim().toUpperCase());
-            if (codes.includes("NO-ALL") || codes.includes("NOALL")) {
-              hotelAlloc = normalizeHotelAllocationFlags({ status: "NO_ALLOCATION" });
-            } else if (codes.includes("ALL") || codes.includes("CNF") || codes.includes("RL")) {
+            const singleUpper = rawAlloc.toUpperCase();
+            if (singleUpper === "BKD" || singleUpper === "BOOKED") {
               hotelAlloc = normalizeHotelAllocationFlags({
-                status: "CONFIRMED",
+                status: "BOOKED",
                 rlDeadline: "",
-                rlSent: codes.includes("RL")
+                rlSent: false
               });
+            } else {
+              // Legacy comma-separated format support (ALL,CNF,RL,NO-ALL)
+              const codes = singleUpper.split(",").map((c) => c.trim());
+              if (codes.includes("NO-ALL") || codes.includes("NOALL")) {
+                hotelAlloc = normalizeHotelAllocationFlags({ status: "NO_ALLOCATION" });
+              } else if (codes.includes("ALL") || codes.includes("CNF") || codes.includes("RL")) {
+                hotelAlloc = normalizeHotelAllocationFlags({
+                  status: "CONFIRMED",
+                  rlDeadline: "",
+                  rlSent: codes.includes("RL")
+                });
+              }
             }
           }
         }
