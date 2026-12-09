@@ -1,4 +1,8 @@
-// OPS Hub v2.4 — operations.js: Live Hydration on Manage/Pay, Editable Costs, Explicit Paid Status & Books PO Links
+// OPS Hub v2.4.3 — operations.js: Live Hydration on Manage/Pay, Editable Costs, Explicit Paid Status, Two-Step Books Bill/Payment Sync & Books PO Links
+
+function sleepMs(ms) {
+  return new Promise((resolve) => setTimeout(resolve, ms));
+}
 
 function restoreCachedCatalogs() {
   try {
@@ -884,7 +888,7 @@ window.openPayModal = async function (dealId, opId) {
 
   const meta = getOpMeta(dealId, opId);
   const opCurrency = (op.Currency || "USD").trim().toUpperCase();
-  const isBillLocked = op.Payment_Status === "Paid" || Boolean(op.st_Payment_to_Books);
+  const isBillLocked = Boolean(op.Books_Bill_ID) || (op.Payment_Status === "Paid" && Boolean(op.st_Payment_to_Books));
 
   if ($("payOpId")) $("payOpId").value = opId;
   if ($("payOpName")) {
@@ -1051,7 +1055,7 @@ async function submitOperationUpdate() {
   const passengerDetails = ($("payPassengerDetails")?.value || "").trim();
   const payAction = $("payActionType")?.value || "NONE";
 
-  const isBillLocked = op.Payment_Status === "Paid" || Boolean(op.st_Payment_to_Books);
+  const isBillLocked = Boolean(op.Books_Bill_ID) || (op.Payment_Status === "Paid" && Boolean(op.st_Payment_to_Books));
   const lineRows = [...document.querySelectorAll("#opServicesEditorWrap .op-service-edit-row")];
   const updatedLinesMeta = {};
   const existingSubform = Array.isArray(op.Product_Details) ? [...op.Product_Details] : null;
@@ -1107,7 +1111,7 @@ async function submitOperationUpdate() {
     }
   });
 
-  const billUpdatePayload = {
+  const baseUpdatePayload = {
     id: opId,
     Bill_Status: newStatus,
     Details_of_Product: detailsNotes,
@@ -1115,48 +1119,10 @@ async function submitOperationUpdate() {
   };
 
   if (subformChanged && existingSubform && existingSubform.length > 0) {
-    billUpdatePayload.Product_Details = existingSubform;
+    baseUpdatePayload.Product_Details = existingSubform;
     if (collectedDates.length > 0) {
       collectedDates.sort();
-      billUpdatePayload.Bill_Date = collectedDates[0];
-    }
-  }
-
-  if (payAction === "SCHEDULED") {
-    const expDate = $("payExpectedDate")?.value || "";
-    if (!expDate) {
-      showToast("Please select an Expected Payment Date.");
-      return;
-    }
-    billUpdatePayload.Payment_Status = "Programmed Payment";
-    billUpdatePayload.Expected_Payment_Date = expDate;
-  } else if (payAction === "PAID_NOW") {
-    const pDate = $("payDate")?.value || toIsoDateInput(new Date());
-    const enteredAmount = parseFloat($("payAmount")?.value);
-    const pAmount = !isNaN(enteredAmount) && enteredAmount > 0
-      ? enteredAmount
-      : (subformChanged ? Number(computedNewGrandTotal.toFixed(2)) : (parseFloat(op.Grand_Total) || 0));
-    const pAccount = $("payMethod")?.value || "";
-    const syncBooks = Boolean($("paySendBooks")?.checked);
-
-    billUpdatePayload.Payment_Status = "Paid";
-
-    if (!op?.st_Payment_to_Books) {
-      billUpdatePayload.st_Payment_Date = pDate;
-      billUpdatePayload.st_Payment_Amount = pAmount;
-      billUpdatePayload.st_Payment_platform = pAccount;
-      if (STATE.currentUser?.id) billUpdatePayload.Payment_By = STATE.currentUser.id;
-      billUpdatePayload.st_Payment_to_Books = syncBooks;
-    } else if (!op?.nd_Payment_to_Books) {
-      billUpdatePayload.nd_Payment_Date = pDate;
-      billUpdatePayload.nd_Payment_Amount = pAmount;
-      billUpdatePayload.nd_Payment_By = pAccount;
-      billUpdatePayload.nd_Payment_to_Books = syncBooks;
-    } else {
-      billUpdatePayload.rd_Payment_Date = pDate;
-      billUpdatePayload.rd_Payment_Amount = pAmount;
-      billUpdatePayload.rd_Payment_By = pAccount;
-      billUpdatePayload.rd_Payment_to_Books = syncBooks;
+      baseUpdatePayload.Bill_Date = collectedDates[0];
     }
   }
 
@@ -1167,29 +1133,155 @@ async function submitOperationUpdate() {
   }
 
   try {
-    showToast("Updating Operation in Zoho CRM...");
+    if (payAction === "SCHEDULED") {
+      const expDate = $("payExpectedDate")?.value || "";
+      if (!expDate) {
+        showToast("Please select an Expected Payment Date.");
+        return;
+      }
+      baseUpdatePayload.Payment_Status = "Programmed Payment";
+      baseUpdatePayload.Expected_Payment_Date = expDate;
 
-    await Promise.all([
-      ZOHO.CRM.API.updateRecord({
-        Entity: "Bills",
-        APIData: billUpdatePayload,
-        Trigger: ["workflow"]
-      }),
-      persistOpMetaToCrm(dealId, opId, {
-        conf: opConf,
-        note: opNote,
-        lines: updatedLinesMeta
-      })
-    ]);
+      showToast("Updating Operation in Zoho CRM...");
+      await Promise.all([
+        ZOHO.CRM.API.updateRecord({
+          Entity: "Bills",
+          APIData: baseUpdatePayload,
+          Trigger: ["workflow"]
+        }),
+        persistOpMetaToCrm(dealId, opId, {
+          conf: opConf,
+          note: opNote,
+          lines: updatedLinesMeta
+        })
+      ]);
+    } else if (payAction === "PAID_NOW") {
+      const pDate = $("payDate")?.value || toIsoDateInput(new Date());
+      const enteredAmount = parseFloat($("payAmount")?.value);
+      const pAmount = !isNaN(enteredAmount) && enteredAmount > 0
+        ? enteredAmount
+        : (subformChanged ? Number(computedNewGrandTotal.toFixed(2)) : (parseFloat(op.Grand_Total) || 0));
+      const pAccount = $("payMethod")?.value || "";
+      const syncBooks = Boolean($("paySendBooks")?.checked);
+      const hasExistingBill = Boolean(String(op.Books_Bill_ID || "").trim());
+
+      // Step 1: If amounts/dates/lines changed, commit them first so "Ops - Sync Books PO" updates the PO total before creating the Bill
+      if (subformChanged) {
+        showToast("Step 1/2: Updating PO amounts in Zoho Books...");
+        await ZOHO.CRM.API.updateRecord({
+          Entity: "Bills",
+          APIData: baseUpdatePayload,
+          Trigger: ["workflow"]
+        });
+        await sleepMs(1600);
+      } else {
+        await ZOHO.CRM.API.updateRecord({
+          Entity: "Bills",
+          APIData: baseUpdatePayload,
+          Trigger: ["workflow"]
+        });
+      }
+
+      // Determine payment slot: reuse slot 1 if no Bill was ever created yet, otherwise advance to slot 2 or 3
+      let slot = 1;
+      if (hasExistingBill && op.st_Payment_to_Books) {
+        slot = op.nd_Payment_to_Books ? 3 : 2;
+      }
+
+      const tickField = slot === 1 ? "st_Payment_to_Books" : (slot === 2 ? "nd_Payment_to_Books" : "rd_Payment_to_Books");
+
+      // If the target checkbox was stuck as true from a previous failed attempt, reset it to false so CRM field_update fires cleanly
+      if (syncBooks && op[tickField] === true) {
+        await ZOHO.CRM.API.updateRecord({
+          Entity: "Bills",
+          APIData: { id: opId, [tickField]: false, Create_Bill: false }
+        });
+        await sleepMs(400);
+      }
+
+      const paymentPayload = {
+        id: opId,
+        Payment_Status: "Paid"
+      };
+
+      if (syncBooks && !hasExistingBill) {
+        paymentPayload.Create_Bill = true;
+      }
+
+      if (slot === 1) {
+        paymentPayload.st_Payment_Date = pDate;
+        paymentPayload.st_Payment_Amount = pAmount;
+        paymentPayload.st_Payment_platform = pAccount;
+        if (STATE.currentUser?.id) paymentPayload.Payment_By = STATE.currentUser.id;
+        paymentPayload.st_Payment_to_Books = syncBooks;
+      } else if (slot === 2) {
+        paymentPayload.nd_Payment_Date = pDate;
+        paymentPayload.nd_Payment_Amount = pAmount;
+        paymentPayload.nd_Payment_By = pAccount;
+        paymentPayload.nd_Payment_to_Books = syncBooks;
+      } else {
+        paymentPayload.rd_Payment_Date = pDate;
+        paymentPayload.rd_Payment_Amount = pAmount;
+        paymentPayload.rd_Payment_By = pAccount;
+        paymentPayload.rd_Payment_to_Books = syncBooks;
+      }
+
+      showToast(syncBooks ? "Step 2/2: Creating Bill & recording payment in Zoho Books..." : "Recording payment in Zoho CRM...");
+      await Promise.all([
+        ZOHO.CRM.API.updateRecord({
+          Entity: "Bills",
+          APIData: paymentPayload,
+          Trigger: ["workflow"]
+        }),
+        persistOpMetaToCrm(dealId, opId, {
+          conf: opConf,
+          note: opNote,
+          lines: updatedLinesMeta
+        })
+      ]);
+
+      if (syncBooks) {
+        await sleepMs(1800);
+      }
+    } else {
+      showToast("Updating Operation in Zoho CRM...");
+      await Promise.all([
+        ZOHO.CRM.API.updateRecord({
+          Entity: "Bills",
+          APIData: baseUpdatePayload,
+          Trigger: ["workflow"]
+        }),
+        persistOpMetaToCrm(dealId, opId, {
+          conf: opConf,
+          note: opNote,
+          lines: updatedLinesMeta
+        })
+      ]);
+    }
 
     delete STATE.opFullRecord[opId];
     delete STATE.opsHydratedByDeal[dealId];
     await fetchOperationsForDeal(dealId);
     autoMatchChecklistWithOperations(dealId);
 
+    const refreshedOp = STATE.opFullRecord[opId];
+    const booksSyncRejected =
+      payAction === "PAID_NOW" &&
+      Boolean($("paySendBooks")?.checked) &&
+      refreshedOp &&
+      !refreshedOp.Books_Bill_ID &&
+      !refreshedOp.st_Payment_to_Books &&
+      !refreshedOp.nd_Payment_to_Books &&
+      !refreshedOp.rd_Payment_to_Books;
+
     toggleModal("payModal", false);
     applyFilters();
-    showToast("Operation updated successfully!");
+
+    if (booksSyncRejected) {
+      showToast("⚠️ Saved in CRM, but Zoho Books rejected Bill/Payment. Check Operation Notes ('Payments - Zoho Books').", 6000);
+    } else {
+      showToast("Operation updated successfully!");
+    }
   } catch (err) {
     console.error("Error updating Operation:", err);
     showToast("Could not update Operation. Check CRM permissions.");
