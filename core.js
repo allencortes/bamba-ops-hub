@@ -52,6 +52,7 @@ const STATE = {
   checklistByDeal: {},
   opMetaByDeal: {},
   attachmentsByDeal: {},
+  pendingNoteFilesByDeal: {},
   dealFullRecord: {},
   openSubDrawers: {},
   crmUsers: [],
@@ -243,7 +244,6 @@ function normalizeHotelAllocationFlags(rawFlags) {
     };
   }
 
-  // Backward compatibility with legacy boolean flags { all, cnf, rl, noAll }
   if (rawFlags.noAll) {
     return { status: "NO_ALLOCATION", rlDeadline: "", rlSent: false };
   }
@@ -613,7 +613,7 @@ async function uploadFileToDealAttachment(dealId, file) {
   if (!window.ZOHO?.CRM?.API?.uploadFile) {
     throw new Error("Zoho CRM uploadFile API unavailable in this widget version.");
   }
-  return await ZOHO.CRM.API.uploadFile({
+  const res = await ZOHO.CRM.API.uploadFile({
     Entity: "Deals",
     RecordID: dealId,
     File: {
@@ -621,6 +621,12 @@ async function uploadFileToDealAttachment(dealId, file) {
       Content: file
     }
   });
+
+  const firstItem = Array.isArray(res?.data) ? res.data[0] : (res?.data || res);
+  if (firstItem?.code === "ERROR" || firstItem?.status === "error" || res?.status === "error") {
+    throw new Error(firstItem?.message || res?.message || `Failed to upload ${file.name}`);
+  }
+  return res;
 }
 
 function resolveZohoFileDownloadId(dealId, attachmentId) {
@@ -845,7 +851,6 @@ function parseChecklistContent(rawContent) {
                 rlSent: false
               });
             } else {
-              // Legacy comma-separated format support (ALL,CNF,RL,NO-ALL)
               const codes = singleUpper.split(",").map((c) => c.trim());
               if (codes.includes("NO-ALL") || codes.includes("NOALL")) {
                 hotelAlloc = normalizeHotelAllocationFlags({ status: "NO_ALLOCATION" });
