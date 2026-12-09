@@ -1,4 +1,4 @@
-// OPS Hub v2.4.1 — bookings.js: Deals Loading, Filtering (Duration & 100% Visibility), Accordion Rendering, Passengers, Notes, Checklist & Finance
+// OPS Hub v2.4.2 — bookings.js: Deals Loading, Filtering (Duration & 100% Visibility), Accordion Rendering, Passengers, Notes, Checklist & Finance
 function buildDealsCriteria(stage, sinceDate, toDate) {
   const parts = [`(Stage:equals:${stage})`];
 
@@ -568,7 +568,7 @@ function renderHotelAllocationControlsHtml(dealId, item) {
     ? "is-confirmed"
     : (alloc.status === "BOOKED"
       ? "is-booked"
-      : (alloc.status === "NO_ALLOCATION" ? "is-noall" : ""));
+      : (alloc.status === "NO_ALLOCATION" ? "is-noall" : "is-pending"));
 
   const showRlControls = alloc.status === "CONFIRMED" || alloc.status === "BOOKED";
   const rlControlsHtml = showRlControls
@@ -607,7 +607,7 @@ function renderHotelAllocationControlsHtml(dealId, item) {
         onclick="event.stopPropagation()"
         onchange="updateHotelAllocationStatus(event, '${dealId}', '${item.id}', this.value)"
       >
-        <option value="" ${alloc.status === "" ? "selected" : ""}>-- Allocation Status --</option>
+        <option value="" ${alloc.status === "" ? "selected" : ""}>-- Set Allocation Status --</option>
         <option value="CONFIRMED" ${alloc.status === "CONFIRMED" ? "selected" : ""}>Allocation Confirmed</option>
         <option value="BOOKED" ${alloc.status === "BOOKED" ? "selected" : ""}>Booked</option>
         <option value="NO_ALLOCATION" ${alloc.status === "NO_ALLOCATION" ? "selected" : ""}>No Allocation</option>
