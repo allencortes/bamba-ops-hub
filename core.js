@@ -608,23 +608,52 @@ window.syncSingleTrip = async function (e, dealId) {
   showToast("Trip data refreshed!");
 };
 
+function normalizeUploadFilePayload(file) {
+  if (!file) return null;
+  const fileName = String(file.name || "attachment").trim() || "attachment";
+  const mimeType = String(file.type || "application/octet-stream").trim() || "application/octet-stream";
+
+  if (typeof File === "function") {
+    if (file instanceof File) {
+      return new File([file], fileName, {
+        type: mimeType,
+        lastModified: file.lastModified || Date.now()
+      });
+    }
+    if (typeof Blob === "function" && file instanceof Blob) {
+      return new File([file], fileName, {
+        type: mimeType,
+        lastModified: Date.now()
+      });
+    }
+  }
+
+  return file;
+}
+
 async function uploadFileToDealAttachment(dealId, file) {
   if (!dealId || !file) throw new Error("Missing Deal ID or file.");
   if (!window.ZOHO?.CRM?.API?.uploadFile) {
     throw new Error("Zoho CRM uploadFile API unavailable in this widget version.");
   }
+
+  const normalizedFile = normalizeUploadFilePayload(file);
+  if (!(normalizedFile instanceof File)) {
+    throw new Error(`Input is not of type 'File' (${file.name || "unknown"})`);
+  }
+
   const res = await ZOHO.CRM.API.uploadFile({
     Entity: "Deals",
     RecordID: dealId,
     File: {
-      Name: file.name,
-      Content: file
+      Name: normalizedFile.name,
+      Content: normalizedFile
     }
   });
 
   const firstItem = Array.isArray(res?.data) ? res.data[0] : (res?.data || res);
   if (firstItem?.code === "ERROR" || firstItem?.status === "error" || res?.status === "error") {
-    throw new Error(firstItem?.message || res?.message || `Failed to upload ${file.name}`);
+    throw new Error(firstItem?.message || res?.message || `Failed to upload ${normalizedFile.name}`);
   }
   return res;
 }
