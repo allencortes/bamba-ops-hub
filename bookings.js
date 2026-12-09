@@ -1757,7 +1757,7 @@ function formatPendingFilesLabel(files) {
 window.onNoteFileSelected = function (dealId) {
   const fileInput = $(`note_file_${dealId}`);
   const labelEl = $(`note_file_label_${dealId}`);
-  const selectedFiles = Array.from(fileInput?.files || []);
+  const selectedFiles = Array.from(fileInput?.files || []).map((f) => normalizeUploadFilePayload(f)).filter(Boolean);
 
   if (selectedFiles.length > 0) {
     STATE.pendingNoteFilesByDeal[dealId] = selectedFiles;
@@ -1842,7 +1842,9 @@ window.addBookingNote = async function (dealId) {
 
   const inputFiles = Array.from(fileInput?.files || []);
   const cachedFiles = STATE.pendingNoteFilesByDeal[dealId] || [];
-  const files = inputFiles.length > 0 ? inputFiles : cachedFiles;
+  const files = (inputFiles.length > 0 ? inputFiles : cachedFiles)
+    .map((f) => normalizeUploadFilePayload(f))
+    .filter(Boolean);
 
   if (!content && files.length === 0) {
     showToast("Write a note or attach a file first.");
