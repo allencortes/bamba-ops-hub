@@ -1748,59 +1748,172 @@ window.convertChecklistItemToOp = function (e, dealId, itemId) {
   ]);
 };
 
+function formatPendingFilesLabel(files) {
+  if (!Array.isArray(files) || !files.length) return "📎 Attach Files";
+  if (files.length === 1) return `📎 ${files[0].name}`;
+  return `📎 ${files.length} files (${files.map((f) => f.name).join(", ")})`;
+}
+
 window.onNoteFileSelected = function (dealId) {
   const fileInput = $(`note_file_${dealId}`);
   const labelEl = $(`note_file_label_${dealId}`);
-  if (!fileInput || !labelEl) return;
-  const file = fileInput.files?.[0];
-  if (file) {
-    labelEl.textContent = `📎 ${file.name}`;
-    labelEl.classList.add("has-file");
-  } else {
-    labelEl.textContent = "📎 Attach File";
-    labelEl.classList.remove("has-file");
+  const selectedFiles = Array.from(fileInput?.files || []);
+
+  if (selectedFiles.length > 0) {
+    STATE.pendingNoteFilesByDeal[dealId] = selectedFiles;
   }
+
+  const activeFiles = STATE.pendingNoteFilesByDeal[dealId] || [];
+  if (!labelEl) return;
+
+  labelEl.textContent = formatPendingFilesLabel(activeFiles);
+  labelEl.title = activeFiles.length > 0 ? activeFiles.map((f) => f.name).join("\n") : "Attach files to Booking & Note";
+  labelEl.classList.toggle("has-file", activeFiles.length > 0);
 };
+
+function extractLinkedFilesFromNote(note, dealAttachments) {
+  const rawContent = String(note?.Note_Content || "");
+  const rawTitle = String(note?.Note_Title || "");
+  const combinedText = `${rawTitle}\n${rawContent}`;
+  const linked = [];
+  const seenNames = new Set();
+
+  const noteAtts = Array.isArray(note?.$attachments)
+    ? note.$attachments
+    : (Array.isArray(note?.Attachments) ? note.Attachments : []);
+
+  noteAtts.forEach((att) => {
+    const fname = String(att?.File_Name || att?.file_name || "Attachment").trim();
+    const key = fname.toLowerCase();
+    if (!seenNames.has(key)) {
+      seenNames.add(key);
+      linked.push({
+        id: att?.id || att?.$file_id || fname,
+        name: fname
+      });
+    }
+  });
+
+  const tagMatch = rawContent.match(/\[OPS_FILES:\s*([^\]]+)\]/i);
+  const tagNames = tagMatch
+    ? tagMatch[1].split(",").map((s) => s.trim()).filter(Boolean)
+    : [];
+
+  const bulletNames = [];
+  const lineMatches = rawContent.matchAll(/📎\s*(?:Attached file:\s*)?([^\r\n<]+)/gi);
+  for (const m of lineMatches) {
+    const cleanName = String(m[1] || "").trim();
+    if (cleanName) bulletNames.push(cleanName);
+  }
+
+  const candidateNames = [...tagNames, ...bulletNames];
+  candidateNames.forEach((fname) => {
+    const key = fname.toLowerCase();
+    if (seenNames.has(key)) return;
+    seenNames.add(key);
+
+    const dealMatch = (dealAttachments || []).find((a) => {
+      const aName = String(a?.File_Name || a?.file_name || "").trim().toLowerCase();
+      return aName === key || (combinedText.toLowerCase().includes(aName) && aName.length > 0);
+    });
+
+    linked.push({
+      id: dealMatch?.id || dealMatch?.$file_id || "",
+      name: dealMatch?.File_Name || fname
+    });
+  });
+
+  return linked;
+}
+
+function cleanNoteDisplayContent(rawContent) {
+  if (!rawContent) return "";
+  return String(rawContent)
+    .replace(/\s*\[OPS_FILES:[^\]]*\]\s*/gi, "")
+    .replace(/(?:\n|<br\s*\/?>)*\n?📎\s*Attached files?:[\s\S]*$/i, "")
+    .trim();
+}
 
 window.addBookingNote = async function (dealId) {
   const input = $(`note_input_${dealId}`);
   const fileInput = $(`note_file_${dealId}`);
+  const labelEl = $(`note_file_label_${dealId}`);
   const content = input?.value.trim() || "";
-  const file = fileInput?.files?.[0] || null;
 
-  if (!content && !file) {
+  const inputFiles = Array.from(fileInput?.files || []);
+  const cachedFiles = STATE.pendingNoteFilesByDeal[dealId] || [];
+  const files = inputFiles.length > 0 ? inputFiles : cachedFiles;
+
+  if (!content && files.length === 0) {
     showToast("Write a note or attach a file first.");
     return;
   }
 
   try {
-    showToast(file ? "Uploading attachment & saving note..." : "Saving note to Zoho CRM...");
+    showToast(files.length > 0 ? `Uploading ${files.length} file(s) & saving note...` : "Saving note to Zoho CRM...");
 
-    if (file) {
-      await uploadFileToDealAttachment(dealId, file);
+    const uploadedNames = [];
+    const failedNames = [];
+
+    for (const file of files) {
+      try {
+        await uploadFileToDealAttachment(dealId, file);
+        uploadedNames.push(file.name);
+      } catch (fileErr) {
+        console.warn(`Error uploading file "${file.name}":`, fileErr);
+        failedNames.push(file.name);
+      }
     }
 
+    if (files.length > 0 && uploadedNames.length === 0) {
+      showToast(`Could not upload file(s): ${failedNames.join(", ")}. Note was not saved.`);
+      return;
+    }
+
+    const attachmentSummaryLines = uploadedNames.length > 0
+      ? `\n\n📎 Attached files (${uploadedNames.length}):\n${uploadedNames.map((n) => `• ${n}`).join("\n")}\n[OPS_FILES: ${uploadedNames.join(", ")}]`
+      : "";
+
     const noteBody = content
-      ? (file ? `${content}\n\n📎 Attached file: ${file.name}` : content)
-      : `📎 Attached file: ${file.name}`;
+      ? `${content}${attachmentSummaryLines}`
+      : `Attached ${uploadedNames.length} file(s) via OPS Hub.${attachmentSummaryLines}`;
+
+    const noteTitle = uploadedNames.length > 0
+      ? (uploadedNames.length === 1
+        ? `OPS Hub Note + ${uploadedNames[0]}`
+        : `OPS Hub Note + ${uploadedNames.length} Files`)
+      : "OPS Hub Note";
 
     await ZOHO.CRM.API.addNotes({
       Entity: "Deals",
       RecordID: dealId,
-      Title: file ? `OPS Hub Note + Attachment (${file.name})` : "OPS Hub Note",
+      Title: noteTitle,
       Content: noteBody
     });
 
     if (input) input.value = "";
     if (fileInput) fileInput.value = "";
+    delete STATE.pendingNoteFilesByDeal[dealId];
+    if (labelEl) {
+      labelEl.textContent = "📎 Attach Files";
+      labelEl.title = "Attach files to Booking & Note";
+      labelEl.classList.remove("has-file");
+    }
 
     await Promise.all([
       fetchNotesForDeal(dealId),
-      file ? fetchAttachmentsForDeal(dealId) : Promise.resolve()
+      uploadedNames.length > 0 ? fetchAttachmentsForDeal(dealId) : Promise.resolve()
     ]);
 
     renderBookingsAccordion();
-    showToast(file ? `Note & "${file.name}" saved!` : "Note added to Booking.");
+
+    if (failedNames.length > 0) {
+      showToast(`Note saved with ${uploadedNames.length} file(s), but failed: ${failedNames.join(", ")}`, 5000);
+    } else if (uploadedNames.length > 0) {
+      showToast(`Note & ${uploadedNames.length} file(s) saved!`);
+    } else {
+      showToast("Note added to Booking.");
+    }
   } catch (err) {
     console.error("Error adding note/attachment:", err);
     showToast("Error saving note or attachment.");
@@ -1816,6 +1929,7 @@ function renderExpandedBookingBody(b) {
   const pendingPlanItems = checklistItems.filter((it) => !it.done);
   const selectedPlanSet = STATE.selectedPlanItemsByDeal[b.id] || new Set();
   const dealAttachments = STATE.attachmentsByDeal[b.id] || [];
+  const pendingFiles = STATE.pendingNoteFilesByDeal[b.id] || [];
   const drawers = STATE.openSubDrawers[b.id] || { passengers: true, notes: false };
   const isEditingDeal = STATE.editingDealId === b.id;
   const isAddingPax = STATE.passengerFormDealId === b.id;
@@ -1824,9 +1938,9 @@ function renderExpandedBookingBody(b) {
   const groupHotelSummary = groupHotelActive ? computeGroupHotelTrackingSummary(b.id) : null;
 
   const noteAttachmentsCount = Array.isArray(notes)
-    ? notes.reduce((sum, n) => sum + (Array.isArray(n.$attachments) ? n.$attachments.length : 0), 0)
+    ? notes.reduce((sum, n) => sum + extractLinkedFilesFromNote(n, dealAttachments).length, 0)
     : 0;
-  const totalAttachmentsCount = noteAttachmentsCount + dealAttachments.length;
+  const totalAttachmentsCount = Math.max(noteAttachmentsCount, dealAttachments.length);
 
   const hasDesc = Boolean(full.Description && String(full.Description).trim());
   const notesCount = (Array.isArray(notes) ? notes.length : 0) + (hasDesc ? 1 : 0);
@@ -2098,24 +2212,6 @@ function renderExpandedBookingBody(b) {
   // 3. NOTES & ATTACHMENTS ACCORDION HTML
   let notesListHtml = "";
 
-  if (dealAttachments.length) {
-    const dealAttChips = dealAttachments.map((att) => `
-      <button type="button" class="attachment-chip" onclick="downloadCrmAttachment(event, '${b.id}', '${att.id}', '${escapeJsAttr(att.File_Name || "Attachment")}')">
-        📎 ${escapeHtml(att.File_Name || "File")} ⬇
-      </button>
-    `).join("");
-
-    notesListHtml += `
-      <div class="attachments-banner">
-        <div>
-          <strong style="font-size:12px; color:#1e40af;">📎 Booking Files (${dealAttachments.length})</strong>
-          <div class="attachment-strip" style="border-top:none; margin-top:4px; padding-top:0;">${dealAttChips}</div>
-        </div>
-        <button type="button" class="btn btn-secondary btn-sm" onclick="openDealInCrm(event, '${b.id}')">Open Booking in CRM ↗</button>
-      </div>
-    `;
-  }
-
   if (hasDesc) {
     notesListHtml += `
       <div class="note-card">
@@ -2127,12 +2223,13 @@ function renderExpandedBookingBody(b) {
 
   if (Array.isArray(notes) && notes.length) {
     notesListHtml += notes.map((n) => {
-      const nAtts = Array.isArray(n.$attachments) ? n.$attachments : [];
-      const nAttHtml = nAtts.length
+      const linkedFiles = extractLinkedFilesFromNote(n, dealAttachments);
+      const cleanBody = cleanNoteDisplayContent(n.Note_Content || "");
+      const nAttHtml = linkedFiles.length
         ? `<div class="attachment-strip">
-            ${nAtts.map((att) => `
-              <button type="button" class="attachment-chip" onclick="downloadCrmAttachment(event, '${b.id}', '${att.id}', '${escapeJsAttr(att.File_Name || "Attachment")}')">
-                📎 ${escapeHtml(att.File_Name || "Attached file")} ⬇
+            ${linkedFiles.map((att) => `
+              <button type="button" class="attachment-chip" onclick="downloadCrmAttachment(event, '${b.id}', '${escapeJsAttr(att.id)}', '${escapeJsAttr(att.name)}')">
+                📎 ${escapeHtml(att.name)} ⬇
               </button>
             `).join("")}
             <button type="button" class="attachment-chip" onclick="openDealInCrm(event, '${b.id}')">View in CRM ↗</button>
@@ -2143,9 +2240,9 @@ function renderExpandedBookingBody(b) {
         <div class="note-card">
           <div class="note-card-meta">
             <span>${escapeHtml(n.Note_Title || "Note")} · ${escapeHtml(n.Created_By?.name || "")} (${escapeHtml(fmtDateDisplay(n.Created_Time, ""))})</span>
-            ${nAtts.length ? `<span class="badge badge-info">📎 ${nAtts.length} Attachment(s)</span>` : ""}
+            ${linkedFiles.length ? `<span class="badge badge-info">📎 ${linkedFiles.length} File(s)</span>` : ""}
           </div>
-          <div class="note-card-text">${sanitizeNoteHtml(n.Note_Content || "")}</div>
+          ${cleanBody ? `<div class="note-card-text">${sanitizeNoteHtml(cleanBody)}</div>` : ""}
           ${nAttHtml}
         </div>
       `;
@@ -2155,6 +2252,9 @@ function renderExpandedBookingBody(b) {
   if (!notesListHtml) {
     notesListHtml = `<div class="subtitle" style="margin-bottom:8px;">No notes recorded for this Booking yet.</div>`;
   }
+
+  const fileLabelText = formatPendingFilesLabel(pendingFiles);
+  const fileLabelTitle = pendingFiles.length > 0 ? pendingFiles.map((f) => f.name).join("\n") : "Attach files to Note";
 
   const notesDrawerHtml = `
     <div class="inner-drawer">
@@ -2170,9 +2270,9 @@ function renderExpandedBookingBody(b) {
           ${notesListHtml}
           <div class="add-note-row">
             <input type="text" id="note_input_${b.id}" placeholder="Write a quick operational note for this Booking..." />
-            <label id="note_file_label_${b.id}" class="file-attach-label" title="Attach file to Booking & Note">
-              📎 Attach File
-              <input type="file" id="note_file_${b.id}" class="hidden" onchange="onNoteFileSelected('${b.id}')" />
+            <label id="note_file_label_${b.id}" class="file-attach-label ${pendingFiles.length > 0 ? "has-file" : ""}" title="${escapeHtml(fileLabelTitle)}">
+              ${escapeHtml(fileLabelText)}
+              <input type="file" id="note_file_${b.id}" class="hidden" multiple onchange="onNoteFileSelected('${b.id}')" />
             </label>
             <button type="button" class="btn btn-primary btn-sm" onclick="addBookingNote('${b.id}')">+ Add Note</button>
           </div>
