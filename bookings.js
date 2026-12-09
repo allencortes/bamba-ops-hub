@@ -1,4 +1,4 @@
-// OPS Hub v2.4.2 — bookings.js: Deals Loading, Filtering (Duration & 100% Visibility), Accordion Rendering, Passengers, Notes, Checklist & Finance
+// OPS Hub v2.4.4 — bookings.js: Deals Loading, Filtering (Duration & 100% Visibility), Accordion Rendering, Passengers, Notes, Checklist & Finance
 function buildDealsCriteria(stage, sinceDate, toDate) {
   const parts = [`(Stage:equals:${stage})`];
 
@@ -1636,7 +1636,8 @@ window.createOperationsFromSelectedPlan = function (e, dealId) {
       checkOutDate: it.checkOutDate || "",
       serviceName: it.service,
       supplierName: it.supplier || "",
-      estCost: it.estCost || ""
+      estCost: it.estCost || "",
+      note: it.note || ""
     }))
   );
 };
@@ -1741,7 +1742,8 @@ window.convertChecklistItemToOp = function (e, dealId, itemId) {
       checkOutDate: item.checkOutDate || "",
       serviceName: item.service,
       supplierName: item.supplier || "",
-      estCost: item.estCost || ""
+      estCost: item.estCost || "",
+      note: item.note || ""
     }
   ]);
 };
