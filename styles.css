@@ -814,6 +814,12 @@ input:focus, select:focus, textarea:focus {
   height: 27px;
 }
 
+.grp-alloc-select.is-pending {
+  background: #fef2f2;
+  border: 1.5px dashed #ef4444;
+  color: #b91c1c;
+}
+
 .grp-alloc-select.is-confirmed {
   background: #dcfce7;
   border-color: #16a34a;
