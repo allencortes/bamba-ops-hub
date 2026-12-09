@@ -1,4 +1,4 @@
-// OPS Hub v2.4.3 — operations.js: Live Hydration on Manage/Pay, Editable Costs, Explicit Paid Status, Two-Step Books Bill/Payment Sync & Books PO Links
+// OPS Hub v2.4.4 — operations.js: Live Hydration on Manage/Pay, Editable Costs, Explicit Paid Status, Two-Step Books Bill/Payment Sync, Service Notes & Books PO Links
 
 function sleepMs(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -478,6 +478,7 @@ window.openBulkModal = async function (dealId, prefillRows = null) {
         serviceName: row.serviceName || "",
         supplierName: row.supplierName || "",
         estCost: row.estCost || "",
+        note: row.note || "",
         pax: defaultPax,
         currency: defaultCurrency
       });
@@ -486,6 +487,7 @@ window.openBulkModal = async function (dealId, prefillRows = null) {
     addBulkRow({
       date: defaultDate,
       serviceName: "",
+      note: "",
       pax: defaultPax,
       currency: defaultCurrency
     });
@@ -579,10 +581,11 @@ function addBulkRow(prefill = {}) {
       </select>
     </td>
     <td>
-      <select class="b-product" style="width:180px; padding:5px 6px; font-size:12px; margin-bottom:4px;">
+      <select class="b-product" style="width:190px; padding:5px 6px; font-size:12px; margin-bottom:4px;">
         ${productOptions}
       </select>
-      <input type="text" class="b-custom-service" value="${escapeHtml(prefill.serviceName || "")}" placeholder="Custom / override service name..." style="width:180px; padding:4px 6px; font-size:11.5px;" />
+      <input type="text" class="b-custom-service" value="${escapeHtml(prefill.serviceName || "")}" placeholder="Custom / override service name..." style="width:190px; padding:4px 6px; font-size:11.5px; margin-bottom:4px;" />
+      <input type="text" class="b-notes" value="${escapeHtml(prefill.note || "")}" placeholder="Notes: pick-up, drop-off, flight, diet..." style="width:190px; padding:4px 6px; font-size:11.5px;" />
     </td>
     <td>
       <input type="number" class="b-pax" min="1" value="${defaultPax}" style="width:54px; padding:5px 6px; font-size:12px;" />
@@ -680,6 +683,7 @@ async function submitBulkOperations() {
     const productId = prodSel?.value || "";
     const productLabel = productId ? prodSel.options[prodSel.selectedIndex]?.textContent?.trim() : "";
     const customService = (tr.querySelector(".b-custom-service")?.value || "").trim();
+    const noteVal = (tr.querySelector(".b-notes")?.value || "").trim();
     const finalServiceName = customService || productLabel || "Service";
     const pax = Math.max(1, parseInt(tr.querySelector(".b-pax")?.value, 10) || 1);
     const currencyCode = tr.querySelector(".b-currency")?.value || "USD";
@@ -700,6 +704,7 @@ async function submitBulkOperations() {
       vendorName,
       productId,
       serviceName: finalServiceName,
+      note: noteVal,
       pax,
       currency: currencyCode,
       costPp,
@@ -744,6 +749,11 @@ async function submitBulkOperations() {
       return itemObj;
     });
 
+    const notesWithService = rows
+      .filter((r) => Boolean(r.note))
+      .map((r) => (rows.length > 1 ? `${r.serviceName}: ${r.note}` : r.note));
+    const combinedDetailsOfProduct = notesWithService.join(" | ");
+
     const grandTotal = Number(rows.reduce((sum, r) => sum + r.lineTotal, 0).toFixed(2));
     const isPaidNow = first.payFlow === "PAID_NOW";
     const isScheduled = first.payFlow === "SCHEDULED" && Boolean(first.payDate);
@@ -759,6 +769,7 @@ async function submitBulkOperations() {
       Payment_Status: isPaidNow ? "Paid" : (isScheduled ? "Programmed Payment" : "Awaiting Payment"),
       Group_Departure_Operation: isGroupDeparture,
       Passenger_Details: manifestText,
+      Details_of_Product: combinedDetailsOfProduct,
       Accommodation_Pick_up_Point: b.Accommodation_Pick_up_Point || "",
       Flight_Details: b.Flight_Details || "",
       Product_Details: productDetailsPayload
