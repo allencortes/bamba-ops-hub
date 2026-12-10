@@ -1410,7 +1410,7 @@ async function submitOperationUpdate() {
   }
 }
 
-// --- INDEPENDENT SUPPLIER PAYMENTS VIEW (FAST DESC LOAD + DEFAULT UNPAID FILTER + HISTORIC WINDOW SUPPORT) ---
+// --- INDEPENDENT SUPPLIER PAYMENTS VIEW (FAST DESC LOAD + DEFAULT UNPAID FILTER + CONFIRMATION STATUS COLUMN) ---
 let supplierPaymentsEventsBound = false;
 let supplierPaymentsFetchGen = 0;
 
@@ -1458,9 +1458,15 @@ function getSupplierActiveWindow() {
   };
 }
 
-function getSupplierMaxPagesForRange(rangeKey) {
+function getSupplierMaxPagesForRange(rangeKey, win) {
   if (rangeKey === "NEXT_7" || rangeKey === "NEXT_14") return 5;
-  return 18;
+  if (win?.fromDt) {
+    const now = new Date();
+    now.setHours(0, 0, 0, 0);
+    const daysBack = Math.max(0, Math.ceil((now.getTime() - win.fromDt.getTime()) / (1000 * 60 * 60 * 24)));
+    if (daysBack >= 25) return 30;
+  }
+  return 22;
 }
 
 function isDateWithinWindow(dt, win) {
@@ -1469,6 +1475,26 @@ function isDateWithinWindow(dt, win) {
   if (win.fromDt && dt.getTime() < win.fromDt.getTime()) return false;
   if (win.toDt && dt.getTime() > win.toDt.getTime()) return false;
   return true;
+}
+
+function getSupplierConfirmationBadgeHtml(op) {
+  const statusVal = String(op?.Bill_Status || "").trim();
+  const isConfirmed =
+    statusVal === "Supplier Confirmed" ||
+    statusVal === "Traveler Confirmation Sent" ||
+    statusVal === "Trip Ended";
+
+  if (isConfirmed) {
+    return `
+      <span class="badge badge-ok">Confirmed</span>
+      <div class="product-clean-sub">${escapeHtml(statusVal)}</div>
+    `;
+  }
+
+  return `
+    <span class="badge badge-warn">Not Confirmed</span>
+    <div class="product-clean-sub">${escapeHtml(statusVal || "Awaiting Confirmation")}</div>
+  `;
 }
 
 async function hydrateDealsForSupplierRows(opsList, myGen) {
@@ -1523,10 +1549,10 @@ async function fetchIndependentSupplierOperations(forceRefresh = false) {
   }
 
   try {
-    const maxPages = getSupplierMaxPagesForRange(sp.dateRange || "NEXT_7");
+    const maxPages = getSupplierMaxPagesForRange(sp.dateRange || "NEXT_7", win);
     let page = 1;
     let more = true;
-    const collectedInWindow = [];
+    const collectedById = new Map();
 
     while (more && page <= maxPages) {
       if (myGen !== supplierPaymentsFetchGen) return;
@@ -1556,17 +1582,17 @@ async function fetchIndependentSupplierOperations(forceRefresh = false) {
           }
         }
         if (isDateWithinWindow(serviceDt, win)) {
-          collectedInWindow.push(op);
+          collectedById.set(op.id, op);
         }
       });
 
-      sp.opsRecords = [...collectedInWindow];
+      sp.opsRecords = [...collectedById.values()];
       renderSupplierPaymentsView(`page ${page}/${maxPages}`);
 
       more = Boolean(res?.info?.more_records) && batch.length === 200;
 
-      // In descending Bill_Date order, once an entire dated page is already before fromDt, earlier pages won't match
-      if (win.fromDt && datedCountInBatch > 0 && olderThanFromCount === datedCountInBatch) {
+      // Only stop early once a full batch has explicit dates older than fromDt and we already searched at least 4 pages
+      if (win.fromDt && page >= 4 && datedCountInBatch > 0 && olderThanFromCount === datedCountInBatch) {
         break;
       }
 
@@ -1575,12 +1601,12 @@ async function fetchIndependentSupplierOperations(forceRefresh = false) {
 
     if (myGen !== supplierPaymentsFetchGen) return;
 
-    sp.opsRecords = collectedInWindow;
+    sp.opsRecords = [...collectedById.values()];
     sp.loaded = true;
     sp.loadedRangeKey = rangeSignature;
     renderSupplierPaymentsView("");
 
-    const unpaidForHydration = collectedInWindow.filter((op) => op.Payment_Status !== "Paid");
+    const unpaidForHydration = sp.opsRecords.filter((op) => op.Payment_Status !== "Paid");
     if (unpaidForHydration.length > 0) {
       hydrateDealsForSupplierRows(unpaidForHydration, myGen).then(() => {
         if (myGen === supplierPaymentsFetchGen && STATE.activeTab === "supplier-payments") {
@@ -1718,7 +1744,7 @@ function renderSupplierPaymentsView(progressLabel = "") {
   const filtered = rowsForSupplierList.filter((r) => {
     if (sp.supplier !== "ALL" && r.supplierName !== sp.supplier) return false;
     if (searchTerm) {
-      const hay = `${r.boNumber} ${r.bookingNumber} ${r.supplierName} ${r.clientName} ${r.op.Payment_Status || ""}`.toLowerCase();
+      const hay = `${r.boNumber} ${r.bookingNumber} ${r.supplierName} ${r.clientName} ${r.op.Payment_Status || ""} ${r.op.Bill_Status || ""}`.toLowerCase();
       if (!hay.includes(searchTerm)) return false;
     }
     return true;
@@ -1743,6 +1769,7 @@ function renderSupplierPaymentsView(progressLabel = "") {
           <th>Service Date / BO</th>
           <th>Supplier</th>
           <th>Booking / Client</th>
+          <th>Confirmation</th>
           <th>Payment Status</th>
           <th>Amount</th>
           <th>Action</th>
@@ -1762,6 +1789,7 @@ function renderSupplierPaymentsView(progressLabel = "") {
                 <div class="mono"><strong>#${escapeHtml(r.bookingNumber || "N/A")}</strong></div>
                 <div class="product-clean-sub">${escapeHtml(r.clientName || "-")}</div>
               </td>
+              <td>${getSupplierConfirmationBadgeHtml(r.op)}</td>
               <td>
                 <span class="badge ${payStatusCls}">${escapeHtml(r.op.Payment_Status || "Awaiting Payment")}</span>
                 ${r.op.Expected_Payment_Date ? `<div class="product-clean-sub">Due: ${escapeHtml(fmtDateDisplay(r.op.Expected_Payment_Date))}</div>` : ""}
