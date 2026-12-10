@@ -1410,7 +1410,7 @@ async function submitOperationUpdate() {
   }
 }
 
-// --- INDEPENDENT SUPPLIER PAYMENTS VIEW (FAST LOAD BY BILL_DATE / TRIP START DATE + INSTANT LOCAL FILTERS) ---
+// --- INDEPENDENT SUPPLIER PAYMENTS VIEW (FAST DESC LOAD BY BILL_DATE / TRIP START DATE + INSTANT LOCAL FILTERS) ---
 let supplierPaymentsEventsBound = false;
 let supplierPaymentsFetchGen = 0;
 
@@ -1514,26 +1514,69 @@ async function fetchIndependentSupplierOperations(forceRefresh = false) {
 
   const container = $("supplierPaymentsContainer");
   if (container) {
-    container.innerHTML = `<div class="empty-state">Loading supplier operations by Trip Start Date (${escapeHtml(win.fromIso || "Start")} → ${escapeHtml(win.toIso || "End")})...</div>`;
+    container.innerHTML = `<div class="empty-state">Loading recent &amp; upcoming supplier operations (${escapeHtml(win.fromIso || "Start")} → ${escapeHtml(win.toIso || "End")})...</div>`;
   }
 
   try {
-    const allBills = await fetchAllRecordsPaged("Bills", 20, "Bill_Date", "asc");
+    const maxPages = 5;
+    let page = 1;
+    let more = true;
+    const collectedInWindow = [];
+
+    while (more && page <= maxPages) {
+      if (myGen !== supplierPaymentsFetchGen) return;
+
+      const res = await ZOHO.CRM.API.getAllRecords({
+        Entity: "Bills",
+        sort_by: "Bill_Date",
+        sort_order: "desc",
+        per_page: 200,
+        page
+      });
+      if (myGen !== supplierPaymentsFetchGen) return;
+
+      const batch = Array.isArray(res?.data) ? res.data : [];
+      if (!batch.length) break;
+
+      let datedCountInBatch = 0;
+      let olderThanFromCount = 0;
+
+      batch.forEach((op) => {
+        if (!op || !op.id || op.Bill_Status === "Cancelled") return;
+        const serviceDt = getOperationPrimaryDate(op);
+        if (serviceDt) {
+          datedCountInBatch++;
+          if (win.fromDt && serviceDt.getTime() < win.fromDt.getTime()) {
+            olderThanFromCount++;
+          }
+        }
+        if (isDateWithinWindow(serviceDt, win)) {
+          collectedInWindow.push(op);
+        }
+      });
+
+      sp.opsRecords = [...collectedInWindow];
+      renderSupplierPaymentsView(`page ${page}/${maxPages}`);
+
+      more = Boolean(res?.info?.more_records) && batch.length === 200;
+
+      // In descending Bill_Date order, once an entire dated page is already before fromDt, earlier pages won't match
+      if (win.fromDt && datedCountInBatch > 0 && olderThanFromCount === datedCountInBatch) {
+        break;
+      }
+
+      page++;
+    }
+
     if (myGen !== supplierPaymentsFetchGen) return;
 
-    const activeBills = (Array.isArray(allBills) ? allBills : []).filter((op) => {
-      if (!op || !op.id || op.Bill_Status === "Cancelled") return false;
-      const serviceDt = getOperationPrimaryDate(op);
-      return isDateWithinWindow(serviceDt, win);
-    });
-
-    sp.opsRecords = activeBills;
+    sp.opsRecords = collectedInWindow;
     sp.loaded = true;
     sp.loadedRangeKey = rangeSignature;
     renderSupplierPaymentsView("");
 
-    if (activeBills.length > 0) {
-      hydrateDealsForSupplierRows(activeBills, myGen).then(() => {
+    if (collectedInWindow.length > 0) {
+      hydrateDealsForSupplierRows(collectedInWindow, myGen).then(() => {
         if (myGen === supplierPaymentsFetchGen && STATE.activeTab === "supplier-payments") {
           renderSupplierPaymentsView("");
         }
