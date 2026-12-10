@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Bamba Travel — OPS Hub</title>
   <script src="https://live.zwidgets.com/js-sdk/1.2/ZohoEmbededAppSDK.min.js"></script>
-  <link rel="stylesheet" href="styles.css?v=2.3" />
+  <link rel="stylesheet" href="styles.css?v=2.4.5" />
 </head>
 <body>
   <header class="topbar">
@@ -157,12 +157,12 @@
       </div>
     </div>
 
-    <!-- TAB 4: SUPPLIER PAYMENTS (THURSDAY BATCH & SUPPLIER STATEMENTS) -->
+    <!-- TAB 4: SUPPLIER PAYMENTS -->
     <div id="tab-supplier-payments" class="tab-view hidden">
       <div class="section-header">
         <div>
           <h2>Supplier Payments (<span id="supplierPaymentsCount">0</span>)</h2>
-          <span class="subtitle">Operation-level view for Thursday Bank Transfer batches, supplier statements &amp; postpaid tracking</span>
+          <span class="subtitle">Independent supplier operations view · Filter by date, payment status, supplier, or search</span>
         </div>
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
           <button type="button" class="btn btn-secondary btn-sm" id="btnRefreshSupplierPayments">↻ Refresh Operations</button>
@@ -180,15 +180,6 @@
           </select>
           <input type="date" id="spFromDate" title="From Date" />
           <input type="date" id="spToDate" title="To Date" />
-
-          <select id="spPaymentType" title="Payment Method / Postpaid">
-            <option value="ALL" selected>All Payment Types</option>
-            <option value="BANK_TRANSFER">Bank Transfer</option>
-            <option value="CARD">Card / Brex</option>
-            <option value="PAYPAL">PayPal</option>
-            <option value="POSTPAID">Postpago</option>
-            <option value="OTHER">Other / Unknown</option>
-          </select>
 
           <select id="spPayStatus" title="Paid / Unpaid Status">
             <option value="ALL" selected>All Payment Statuses</option>
@@ -577,9 +568,9 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="core.js?v=2.3"></script>
-  <script src="bookings.js?v=2.3"></script>
-  <script src="operations.js?v=2.3"></script>
-  <script src="groups.js?v=2.4"></script>
+  <script src="core.js?v=2.4.5"></script>
+  <script src="bookings.js?v=2.4.5"></script>
+  <script src="operations.js?v=2.4.5"></script>
+  <script src="groups.js?v=2.4.5"></script>
 </body>
 </html>
