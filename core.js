@@ -119,9 +119,32 @@ function showToast(msg, ms = 3000) {
 
 window.copyText = function (e, text, label = "Text") {
   if (e) e.stopPropagation();
-  if (!text || text === "N/A" || text === "-") return;
-  navigator.clipboard.writeText(String(text));
-  showToast(`Copied ${label}: ${text}`);
+  const cleanText = String(text ?? "").trim();
+  if (!cleanText || cleanText === "N/A" || cleanText === "-") return;
+
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    navigator.clipboard.writeText(cleanText).catch(() => {
+      const ta = document.createElement("textarea");
+      ta.value = cleanText;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    });
+  } else {
+    const ta = document.createElement("textarea");
+    ta.value = cleanText;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
+
+  showToast(`Copied ${label}: ${cleanText}`);
 };
 
 function buildZohoBooksPoUrl(boNumber, booksInternalId = "") {
