@@ -1,4 +1,4 @@
-// OPS Hub v2.4.4 — operations.js: Live Hydration on Manage/Pay, Editable Costs, Explicit Paid Status, Two-Step Books Bill/Payment Sync, Service Notes & Books PO Links
+// OPS Hub v2.4.5 — operations.js: Independent Supplier Payments Fetch, Clean Columns, Live Hydration on Manage/Pay, Editable Costs, Explicit Paid Status, Two-Step Books Bill/Payment Sync, Service Notes & Books PO Links
 
 function sleepMs(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -867,12 +867,37 @@ function recalculateManageOpModalTotals(currencyCode = "USD") {
   return grandTotal;
 }
 
+function resolveDealForOperation(dealId, op) {
+  if (dealId) {
+    const found = STATE.dealFullRecord[dealId]
+      || STATE.bookings.find((item) => item.id === dealId)
+      || STATE.supplierPayments?.dealsById?.[dealId];
+    if (found) return found;
+  }
+  const bkNum = String(op?.Booking_Number || "").trim();
+  if (bkNum) {
+    const byNum = STATE.bookings.find((item) => String(item.Booking_Number || "").trim() === bkNum);
+    if (byNum) return byNum;
+  }
+  return null;
+}
+
 window.openPayModal = async function (dealId, opId) {
-  STATE.expandedBookingId = dealId;
-  const deal = STATE.dealFullRecord[dealId] || STATE.bookings.find((item) => item.id === dealId);
-  const ops = STATE.operationsByDeal[dealId] || [];
-  const baseOp = ops.find((o) => o.id === opId);
+  let baseOp = null;
+  if (dealId && Array.isArray(STATE.operationsByDeal[dealId])) {
+    baseOp = STATE.operationsByDeal[dealId].find((o) => o.id === opId) || null;
+  }
+  if (!baseOp && Array.isArray(STATE.supplierPayments?.opsRecords)) {
+    baseOp = STATE.supplierPayments.opsRecords.find((o) => o.id === opId) || null;
+  }
   if (!baseOp) return;
+
+  const resolvedDealId = dealId || baseOp.Booking_Name?.id || "";
+  if (resolvedDealId) {
+    STATE.expandedBookingId = resolvedDealId;
+  }
+
+  const deal = resolveDealForOperation(resolvedDealId, baseOp);
 
   const wrap = $("opServicesEditorWrap");
   if (wrap) {
@@ -880,14 +905,19 @@ window.openPayModal = async function (dealId, opId) {
   }
   toggleModal("payModal", true);
 
-  // Always fetch fresh record from CRM so any price/status change made in CRM is never overwritten by stale cache
   if (!String(opId).startsWith("temp_")) {
     try {
       const res = await ZOHO.CRM.API.getRecord({ Entity: "Bills", RecordID: opId });
       if (res?.data?.[0]) {
         STATE.opFullRecord[opId] = res.data[0];
-        const idx = ops.findIndex((o) => o.id === opId);
-        if (idx > -1) ops[idx] = { ...ops[idx], ...res.data[0] };
+        if (resolvedDealId && Array.isArray(STATE.operationsByDeal[resolvedDealId])) {
+          const idx = STATE.operationsByDeal[resolvedDealId].findIndex((o) => o.id === opId);
+          if (idx > -1) STATE.operationsByDeal[resolvedDealId][idx] = { ...STATE.operationsByDeal[resolvedDealId][idx], ...res.data[0] };
+        }
+        if (Array.isArray(STATE.supplierPayments?.opsRecords)) {
+          const spIdx = STATE.supplierPayments.opsRecords.findIndex((o) => o.id === opId);
+          if (spIdx > -1) STATE.supplierPayments.opsRecords[spIdx] = { ...STATE.supplierPayments.opsRecords[spIdx], ...res.data[0] };
+        }
       }
     } catch (e) {
       console.warn("Could not fetch fresh operation record in modal:", e);
@@ -897,7 +927,7 @@ window.openPayModal = async function (dealId, opId) {
   const op = STATE.opFullRecord[opId] || baseOp;
   STATE.editingOpRecord = op;
 
-  const meta = getOpMeta(dealId, opId);
+  const meta = getOpMeta(resolvedDealId, opId);
   const opCurrency = (op.Currency || "USD").trim().toUpperCase();
   const isBillLocked = Boolean(op.Books_Bill_ID) || (op.Payment_Status === "Paid" && Boolean(op.st_Payment_to_Books));
 
@@ -937,10 +967,9 @@ window.openPayModal = async function (dealId, opId) {
     $("payDetailsNotes").value = op.Details_of_Product || "";
   }
   if ($("payPassengerDetails")) {
-    $("payPassengerDetails").value = op.Passenger_Details || buildSupplierPassengerDetailsText(dealId);
+    $("payPassengerDetails").value = op.Passenger_Details || (resolvedDealId ? buildSupplierPassengerDetailsText(resolvedDealId) : "");
   }
 
-  // Render per-service schedule, editable Pax/Cost (when no Bill created yet), confirmation & note editor
   const lines = getOperationServiceLines(op);
   const lineMetaMap = meta.lines || {};
   const canEditLinePricing = !isBillLocked && Array.isArray(op.Product_Details) && op.Product_Details.length > 0;
@@ -1031,7 +1060,6 @@ window.openPayModal = async function (dealId, opId) {
     }
   }
 
-  // Reset payment fields using fresh Grand_Total
   if ($("payActionType")) $("payActionType").value = "NONE";
   $("scheduledFields")?.classList.add("hidden");
   $("paidNowFields")?.classList.add("hidden");
@@ -1054,10 +1082,10 @@ window.openPayModal = async function (dealId, opId) {
 };
 
 async function submitOperationUpdate() {
-  const dealId = STATE.expandedBookingId;
   const opId = $("payOpId")?.value;
   const op = STATE.editingOpRecord;
-  if (!dealId || !opId || !op) return;
+  if (!opId || !op) return;
+  const dealId = STATE.expandedBookingId || op.Booking_Name?.id || "";
 
   const newStatus = $("payResStatus")?.value || op.Bill_Status;
   const opConf = ($("paySupplierConf")?.value || "").trim();
@@ -1144,6 +1172,10 @@ async function submitOperationUpdate() {
   }
 
   try {
+    const metaTasks = dealId
+      ? [persistOpMetaToCrm(dealId, opId, { conf: opConf, note: opNote, lines: updatedLinesMeta })]
+      : [];
+
     if (payAction === "SCHEDULED") {
       const expDate = $("payExpectedDate")?.value || "";
       if (!expDate) {
@@ -1160,11 +1192,7 @@ async function submitOperationUpdate() {
           APIData: baseUpdatePayload,
           Trigger: ["workflow"]
         }),
-        persistOpMetaToCrm(dealId, opId, {
-          conf: opConf,
-          note: opNote,
-          lines: updatedLinesMeta
-        })
+        ...metaTasks
       ]);
     } else if (payAction === "PAID_NOW") {
       const pDate = $("payDate")?.value || toIsoDateInput(new Date());
@@ -1176,7 +1204,6 @@ async function submitOperationUpdate() {
       const syncBooks = Boolean($("paySendBooks")?.checked);
       const hasExistingBill = Boolean(String(op.Books_Bill_ID || "").trim());
 
-      // Step 1: If amounts/dates/lines changed, commit them first so "Ops - Sync Books PO" updates the PO total before creating the Bill
       if (subformChanged) {
         showToast("Step 1/2: Updating PO amounts in Zoho Books...");
         await ZOHO.CRM.API.updateRecord({
@@ -1193,7 +1220,6 @@ async function submitOperationUpdate() {
         });
       }
 
-      // Determine payment slot: reuse slot 1 if no Bill was ever created yet, otherwise advance to slot 2 or 3
       let slot = 1;
       if (hasExistingBill && op.st_Payment_to_Books) {
         slot = op.nd_Payment_to_Books ? 3 : 2;
@@ -1201,7 +1227,6 @@ async function submitOperationUpdate() {
 
       const tickField = slot === 1 ? "st_Payment_to_Books" : (slot === 2 ? "nd_Payment_to_Books" : "rd_Payment_to_Books");
 
-      // If the target checkbox was stuck as true from a previous failed attempt, reset it to false so CRM field_update fires cleanly
       if (syncBooks && op[tickField] === true) {
         await ZOHO.CRM.API.updateRecord({
           Entity: "Bills",
@@ -1244,11 +1269,7 @@ async function submitOperationUpdate() {
           APIData: paymentPayload,
           Trigger: ["workflow"]
         }),
-        persistOpMetaToCrm(dealId, opId, {
-          conf: opConf,
-          note: opNote,
-          lines: updatedLinesMeta
-        })
+        ...metaTasks
       ]);
 
       if (syncBooks) {
@@ -1262,18 +1283,16 @@ async function submitOperationUpdate() {
           APIData: baseUpdatePayload,
           Trigger: ["workflow"]
         }),
-        persistOpMetaToCrm(dealId, opId, {
-          conf: opConf,
-          note: opNote,
-          lines: updatedLinesMeta
-        })
+        ...metaTasks
       ]);
     }
 
     delete STATE.opFullRecord[opId];
-    delete STATE.opsHydratedByDeal[dealId];
-    await fetchOperationsForDeal(dealId);
-    autoMatchChecklistWithOperations(dealId);
+    if (dealId) {
+      delete STATE.opsHydratedByDeal[dealId];
+      await fetchOperationsForDeal(dealId);
+      autoMatchChecklistWithOperations(dealId);
+    }
 
     const refreshedOp = STATE.opFullRecord[opId];
     const booksSyncRejected =
@@ -1286,7 +1305,12 @@ async function submitOperationUpdate() {
       !refreshedOp.rd_Payment_to_Books;
 
     toggleModal("payModal", false);
-    applyFilters();
+
+    if (STATE.activeTab === "supplier-payments") {
+      await initSupplierPaymentsView(true);
+    } else if (STATE.bookings.length > 0) {
+      applyFilters();
+    }
 
     if (booksSyncRejected) {
       showToast("⚠️ Saved in CRM, but Zoho Books rejected Bill/Payment. Check Operation Notes ('Payments - Zoho Books').", 6000);
@@ -1304,100 +1328,99 @@ async function submitOperationUpdate() {
   }
 }
 
-// --- SUPPLIER PAYMENTS VIEW (THURSDAY BATCH, SUPPLIER STATEMENTS & POSTPAID) ---
+// --- INDEPENDENT SUPPLIER PAYMENTS VIEW ---
 let supplierPaymentsEventsBound = false;
 
-function classifyPaymentMethodBucket(rawMethodOrAccount) {
-  const txt = String(rawMethodOrAccount || "").trim().toLowerCase();
-  if (!txt) return "";
-  if (txt.includes("bank") || txt.includes("transfer") || txt.includes("wise") || txt.includes("ach") || txt.includes("wire") || txt.includes("baboo")) {
-    return "BANK_TRANSFER";
+async function fetchIndependentSupplierOperations(forceRefresh = false) {
+  const sp = STATE.supplierPayments;
+  if (sp.loading) return;
+  if (sp.loaded && !forceRefresh) return;
+
+  sp.loading = true;
+  const container = $("supplierPaymentsContainer");
+  if (container && (!Array.isArray(sp.opsRecords) || !sp.opsRecords.length)) {
+    container.innerHTML = `<div class="empty-state">Loading supplier operations independently from Zoho CRM...</div>`;
   }
-  if (txt.includes("brex") || txt.includes("card") || txt.includes("credit") || txt.includes("mercury")) {
-    return "CARD";
-  }
-  if (txt.includes("paypal")) {
-    return "PAYPAL";
-  }
-  return "OTHER";
-}
 
-function isOperationPostpaid(dealId, op) {
-  const meta = getOpMeta(dealId, op.id);
-  const combined = `${op.Payment_Status || ""} ${op.Details_of_Product || ""} ${meta.note || ""}`.toLowerCase();
-  return /\b(postpago|postpaid|end of month|monthly statement|resumen mensual|corte mensual)\b/i.test(combined);
-}
+  try {
+    const bills = await fetchAllRecordsPaged("Bills", 12);
+    const activeBills = (Array.isArray(bills) ? bills : []).filter(
+      (op) => op && op.id && op.Bill_Status !== "Cancelled"
+    );
 
-function buildMostCommonPaymentBySupplier() {
-  const countsBySupplier = new Map();
+    const dealIds = [...new Set(
+      activeBills
+        .map((op) => op.Booking_Name?.id || "")
+        .filter((id) => Boolean(id) && !STATE.dealsById[id] && !STATE.bookings.some((b) => b.id === id))
+    )];
 
-  Object.values(STATE.operationsByDeal || {}).forEach((opsList) => {
-    if (!Array.isArray(opsList)) return;
-    opsList.forEach((op) => {
-      const supKey = (op.Supplier_Vendor_Name?.id || op.Supplier_Vendor_Name?.name || "").trim().toLowerCase();
-      if (!supKey) return;
-      const rawMode = op.st_Payment_platform || op.nd_Payment_By || op.rd_Payment_By || "";
-      const bucket = classifyPaymentMethodBucket(rawMode);
-      if (!bucket) return;
-
-      if (!countsBySupplier.has(supKey)) {
-        countsBySupplier.set(supKey, {});
-      }
-      const mapObj = countsBySupplier.get(supKey);
-      mapObj[bucket] = (mapObj[bucket] || 0) + 1;
-    });
-  });
-
-  const result = new Map();
-  countsBySupplier.forEach((mapObj, supKey) => {
-    const sorted = Object.entries(mapObj).sort((a, b) => b[1] - a[1]);
-    if (sorted.length > 0) {
-      result.set(supKey, sorted[0][0]);
+    for (let i = 0; i < dealIds.length; i += 5) {
+      const batchIds = dealIds.slice(i, i + 5);
+      await Promise.all(
+        batchIds.map(async (dId) => {
+          try {
+            const dRes = await ZOHO.CRM.API.getRecord({ Entity: "Deals", RecordID: dId });
+            if (dRes?.data?.[0]) {
+              sp.dealsById[dId] = dRes.data[0];
+              STATE.dealFullRecord[dId] = dRes.data[0];
+            }
+          } catch (err) {
+            // ignore missing or restricted parent deal
+          }
+        })
+      );
     }
-  });
-  return result;
+
+    sp.opsRecords = activeBills;
+    sp.loaded = true;
+  } catch (err) {
+    console.error("Error loading Bills for Supplier Payments:", err);
+    if (container) {
+      container.innerHTML = `<div class="empty-state" style="color:var(--danger);">Could not load supplier operations from Zoho CRM.</div>`;
+    }
+  } finally {
+    sp.loading = false;
+  }
+}
+
+function resolveDealInfoForSupplierRow(op) {
+  const dealId = op?.Booking_Name?.id || "";
+  const deal = (dealId && (STATE.dealFullRecord[dealId] || STATE.bookings.find((b) => b.id === dealId) || STATE.supplierPayments?.dealsById?.[dealId]))
+    || STATE.bookings.find((b) => op?.Booking_Number && String(b.Booking_Number || "").trim() === String(op.Booking_Number).trim())
+    || null;
+
+  const bookingNumber = String(deal?.Booking_Number || op?.Booking_Number || "").trim();
+  const clientName = String(deal?.Contact_Name?.name || deal?.Deal_Name || op?.Booking_Name?.name || "").trim();
+
+  return { dealId, deal, bookingNumber, clientName };
 }
 
 function collectSupplierPaymentRows() {
-  const mostCommonMap = buildMostCommonPaymentBySupplier();
+  const sp = STATE.supplierPayments;
+  const sourceOps = Array.isArray(sp?.opsRecords) ? sp.opsRecords : [];
   const rows = [];
 
-  (STATE.bookings || []).forEach((b) => {
-    const deal = STATE.dealFullRecord[b.id] || b;
-    const ops = STATE.operationsByDeal[b.id];
-    if (!Array.isArray(ops)) return;
+  sourceOps.forEach((op) => {
+    if (!op || op.Bill_Status === "Cancelled") return;
+    const fullOp = STATE.opFullRecord[op.id] || op;
+    const supName = (fullOp.Supplier_Vendor_Name?.name || op.Supplier_Vendor_Name?.name || "No Supplier").trim();
+    const { dealId, deal, bookingNumber, clientName } = resolveDealInfoForSupplierRow(fullOp);
+    const primaryDate = getOperationPrimaryDate(fullOp) || parseDateSafe(fullOp.Expected_Payment_Date) || parseDateSafe(deal?.Trip_Start_Date);
+    const isPaid = fullOp.Payment_Status === "Paid";
 
-    ops.forEach((op) => {
-      if (op.Bill_Status === "Cancelled") return;
-      const supName = (op.Supplier_Vendor_Name?.name || "No Supplier").trim();
-      const supKey = (op.Supplier_Vendor_Name?.id || supName).trim().toLowerCase();
-      const rawAccount = op.st_Payment_platform || op.nd_Payment_By || op.rd_Payment_By || "";
-      const directBucket = classifyPaymentMethodBucket(rawAccount);
-      const commonBucket = mostCommonMap.get(supKey) || "";
-      const postpaid = isOperationPostpaid(b.id, op);
-      const effectiveBucket = postpaid ? "POSTPAID" : (directBucket || commonBucket || "OTHER");
-      const isEstimated = !postpaid && !directBucket && Boolean(commonBucket);
-      const primaryDate = getOperationPrimaryDate(op) || parseDateSafe(op.Expected_Payment_Date) || parseDateSafe(deal.Trip_Start_Date);
-      const isPaid = op.Payment_Status === "Paid";
-
-      rows.push({
-        dealId: b.id,
-        op,
-        deal,
-        supplierName: supName,
-        supplierKey: supKey,
-        primaryDate,
-        dateIso: primaryDate ? toIsoDateInput(primaryDate) : "",
-        paymentBucket: effectiveBucket,
-        isEstimated,
-        isPostpaid: postpaid,
-        isPaid,
-        amount: parseFloat(op.Grand_Total) || 0,
-        currency: (op.Currency || "USD").trim().toUpperCase(),
-        boNumber: (op.Name || "").trim(),
-        bookingNumber: String(deal.Booking_Number || b.Booking_Number || "").trim(),
-        clientName: (deal.Contact_Name?.name || deal.Deal_Name || "").trim()
-      });
+    rows.push({
+      dealId,
+      op: fullOp,
+      deal,
+      supplierName: supName,
+      primaryDate,
+      dateIso: primaryDate ? toIsoDateInput(primaryDate) : "",
+      isPaid,
+      amount: parseFloat(fullOp.Grand_Total) || 0,
+      currency: (fullOp.Currency || "USD").trim().toUpperCase(),
+      boNumber: (fullOp.Name || "").trim(),
+      bookingNumber,
+      clientName
     });
   });
 
@@ -1469,7 +1492,6 @@ function renderSupplierPaymentsView() {
 
   const filtered = allRows.filter((r) => {
     if (!matchesSupplierPaymentsDate(r)) return false;
-    if (sp.paymentType !== "ALL" && r.paymentBucket !== sp.paymentType) return false;
     if (sp.payStatus === "UNPAID" && r.isPaid) return false;
     if (sp.payStatus === "PAID" && !r.isPaid) return false;
     if (sp.supplier !== "ALL" && r.supplierName !== sp.supplier) return false;
@@ -1483,17 +1505,9 @@ function renderSupplierPaymentsView() {
   if (countEl) countEl.textContent = String(filtered.length);
 
   if (!filtered.length) {
-    container.innerHTML = `<div class="empty-state">No supplier operations match these filters. Try adjusting date range, supplier, payment type, or click Refresh Operations.</div>`;
+    container.innerHTML = `<div class="empty-state">No supplier operations match these filters. Try adjusting date range, supplier, payment status, or click Refresh Operations.</div>`;
     return;
   }
-
-  const labelMap = {
-    BANK_TRANSFER: "Bank Transfer",
-    CARD: "Card / Brex",
-    PAYPAL: "PayPal",
-    POSTPAID: "Postpago",
-    OTHER: "Other / Unknown"
-  };
 
   container.innerHTML = `
     <table>
@@ -1502,7 +1516,6 @@ function renderSupplierPaymentsView() {
           <th>Service Date / BO</th>
           <th>Supplier</th>
           <th>Booking / Client</th>
-          <th>Payment Type (Common)</th>
           <th>Payment Status</th>
           <th>Amount</th>
           <th>Action</th>
@@ -1510,14 +1523,9 @@ function renderSupplierPaymentsView() {
       </thead>
       <tbody>
         ${filtered.map((r) => {
-          const badgeCls = r.paymentBucket === "BANK_TRANSFER"
-            ? "badge-info"
-            : (r.paymentBucket === "POSTPAID"
-              ? "badge-hotel"
-              : (r.paymentBucket === "OTHER" ? "badge-warn" : "badge-ok"));
-          const typeLabel = labelMap[r.paymentBucket] || r.paymentBucket;
-          const estTag = r.isEstimated ? ` <span class="subtitle">(common)</span>` : "";
-          const payStatusCls = r.isPaid ? "badge-ok" : (r.op.Payment_Status === "Programmed Payment" ? "badge-info" : "badge-warn");
+          const payStatusCls = r.isPaid
+            ? "badge-ok"
+            : (r.op.Payment_Status === "Programmed Payment" ? "badge-info" : "badge-warn");
 
           return `
             <tr>
@@ -1528,15 +1536,12 @@ function renderSupplierPaymentsView() {
                 <div class="product-clean-sub">${escapeHtml(r.clientName || "-")}</div>
               </td>
               <td>
-                <span class="badge ${badgeCls}">${escapeHtml(typeLabel)}</span>${estTag}
-              </td>
-              <td>
                 <span class="badge ${payStatusCls}">${escapeHtml(r.op.Payment_Status || "Awaiting Payment")}</span>
                 ${r.op.Expected_Payment_Date ? `<div class="product-clean-sub">Due: ${escapeHtml(fmtDateDisplay(r.op.Expected_Payment_Date))}</div>` : ""}
               </td>
               <td class="mono"><strong>${escapeHtml(fmtMoney(r.amount, r.currency))}</strong></td>
               <td>
-                <button type="button" class="btn btn-secondary btn-sm" onclick="openPayModal('${r.dealId}', '${r.op.id}')">Manage / Pay</button>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="openPayModal('${escapeJsAttr(r.dealId)}', '${escapeJsAttr(r.op.id)}')">Manage / Pay</button>
               </td>
             </tr>
           `;
@@ -1574,11 +1579,6 @@ function bindSupplierPaymentsEvents() {
     renderSupplierPaymentsView();
   });
 
-  $("spPaymentType")?.addEventListener("change", (e) => {
-    STATE.supplierPayments.paymentType = e.target.value || "ALL";
-    renderSupplierPaymentsView();
-  });
-
   $("spPayStatus")?.addEventListener("change", (e) => {
     STATE.supplierPayments.payStatus = e.target.value || "ALL";
     renderSupplierPaymentsView();
@@ -1604,8 +1604,15 @@ function bindSupplierPaymentsEvents() {
   });
 
   $("btnSpResetFilters")?.addEventListener("click", () => {
+    const prevOps = STATE.supplierPayments.opsRecords || [];
+    const prevDeals = STATE.supplierPayments.dealsById || {};
+    const prevLoaded = STATE.supplierPayments.loaded;
+
     STATE.supplierPayments = {
-      paymentType: "ALL",
+      opsRecords: prevOps,
+      dealsById: prevDeals,
+      loaded: prevLoaded,
+      loading: false,
       payStatus: "ALL",
       supplier: "ALL",
       dateRange: "ALL",
@@ -1613,10 +1620,10 @@ function bindSupplierPaymentsEvents() {
       toDate: "",
       search: ""
     };
+
     if ($("spDateRange")) $("spDateRange").value = "ALL";
     if ($("spFromDate")) $("spFromDate").value = "";
     if ($("spToDate")) $("spToDate").value = "";
-    if ($("spPaymentType")) $("spPaymentType").value = "ALL";
     if ($("spPayStatus")) $("spPayStatus").value = "ALL";
     if ($("spSupplier")) $("spSupplier").value = "ALL";
     if ($("spSearchInput")) $("spSearchInput").value = "";
@@ -1626,16 +1633,8 @@ function bindSupplierPaymentsEvents() {
   });
 
   $("btnRefreshSupplierPayments")?.addEventListener("click", async () => {
-    const targets = STATE.filteredBookings.length ? STATE.filteredBookings : STATE.bookings;
-    if (!targets.length) {
-      renderSupplierPaymentsView();
-      return;
-    }
-    showToast("Refreshing operations from CRM...");
-    for (let i = 0; i < targets.length; i += 2) {
-      const chunk = targets.slice(i, i + 2);
-      await Promise.all(chunk.map((b) => fetchOperationsForDeal(b.id)));
-    }
+    showToast("Refreshing supplier operations from CRM...");
+    await fetchIndependentSupplierOperations(true);
     renderSupplierPaymentsView();
     showToast("Supplier operations updated.");
   });
@@ -1644,20 +1643,6 @@ function bindSupplierPaymentsEvents() {
 async function initSupplierPaymentsView(forceRefresh = false) {
   if (!canViewSupplierPayments()) return;
   bindSupplierPaymentsEvents();
-
-  const targets = STATE.filteredBookings.length ? STATE.filteredBookings : STATE.bookings;
-  const missing = targets.filter((b) => !Array.isArray(STATE.operationsByDeal[b.id]) || forceRefresh);
-
-  if (missing.length > 0) {
-    const container = $("supplierPaymentsContainer");
-    if (container && !collectSupplierPaymentRows().length) {
-      container.innerHTML = `<div class="empty-state">Loading operations for Supplier Payments...</div>`;
-    }
-    for (let i = 0; i < missing.length; i += 2) {
-      const chunk = missing.slice(i, i + 2);
-      await Promise.all(chunk.map((b) => fetchOperationsForDeal(b.id)));
-    }
-  }
-
+  await fetchIndependentSupplierOperations(forceRefresh);
   renderSupplierPaymentsView();
 }
