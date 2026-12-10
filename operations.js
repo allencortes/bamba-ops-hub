@@ -1303,3 +1303,361 @@ async function submitOperationUpdate() {
     }
   }
 }
+
+// --- SUPPLIER PAYMENTS VIEW (THURSDAY BATCH, SUPPLIER STATEMENTS & POSTPAID) ---
+let supplierPaymentsEventsBound = false;
+
+function classifyPaymentMethodBucket(rawMethodOrAccount) {
+  const txt = String(rawMethodOrAccount || "").trim().toLowerCase();
+  if (!txt) return "";
+  if (txt.includes("bank") || txt.includes("transfer") || txt.includes("wise") || txt.includes("ach") || txt.includes("wire") || txt.includes("baboo")) {
+    return "BANK_TRANSFER";
+  }
+  if (txt.includes("brex") || txt.includes("card") || txt.includes("credit") || txt.includes("mercury")) {
+    return "CARD";
+  }
+  if (txt.includes("paypal")) {
+    return "PAYPAL";
+  }
+  return "OTHER";
+}
+
+function isOperationPostpaid(dealId, op) {
+  const meta = getOpMeta(dealId, op.id);
+  const combined = `${op.Payment_Status || ""} ${op.Details_of_Product || ""} ${meta.note || ""}`.toLowerCase();
+  return /\b(postpago|postpaid|end of month|monthly statement|resumen mensual|corte mensual)\b/i.test(combined);
+}
+
+function buildMostCommonPaymentBySupplier() {
+  const countsBySupplier = new Map();
+
+  Object.values(STATE.operationsByDeal || {}).forEach((opsList) => {
+    if (!Array.isArray(opsList)) return;
+    opsList.forEach((op) => {
+      const supKey = (op.Supplier_Vendor_Name?.id || op.Supplier_Vendor_Name?.name || "").trim().toLowerCase();
+      if (!supKey) return;
+      const rawMode = op.st_Payment_platform || op.nd_Payment_By || op.rd_Payment_By || "";
+      const bucket = classifyPaymentMethodBucket(rawMode);
+      if (!bucket) return;
+
+      if (!countsBySupplier.has(supKey)) {
+        countsBySupplier.set(supKey, {});
+      }
+      const mapObj = countsBySupplier.get(supKey);
+      mapObj[bucket] = (mapObj[bucket] || 0) + 1;
+    });
+  });
+
+  const result = new Map();
+  countsBySupplier.forEach((mapObj, supKey) => {
+    const sorted = Object.entries(mapObj).sort((a, b) => b[1] - a[1]);
+    if (sorted.length > 0) {
+      result.set(supKey, sorted[0][0]);
+    }
+  });
+  return result;
+}
+
+function collectSupplierPaymentRows() {
+  const mostCommonMap = buildMostCommonPaymentBySupplier();
+  const rows = [];
+
+  (STATE.bookings || []).forEach((b) => {
+    const deal = STATE.dealFullRecord[b.id] || b;
+    const ops = STATE.operationsByDeal[b.id];
+    if (!Array.isArray(ops)) return;
+
+    ops.forEach((op) => {
+      if (op.Bill_Status === "Cancelled") return;
+      const supName = (op.Supplier_Vendor_Name?.name || "No Supplier").trim();
+      const supKey = (op.Supplier_Vendor_Name?.id || supName).trim().toLowerCase();
+      const rawAccount = op.st_Payment_platform || op.nd_Payment_By || op.rd_Payment_By || "";
+      const directBucket = classifyPaymentMethodBucket(rawAccount);
+      const commonBucket = mostCommonMap.get(supKey) || "";
+      const postpaid = isOperationPostpaid(b.id, op);
+      const effectiveBucket = postpaid ? "POSTPAID" : (directBucket || commonBucket || "OTHER");
+      const isEstimated = !postpaid && !directBucket && Boolean(commonBucket);
+      const primaryDate = getOperationPrimaryDate(op) || parseDateSafe(op.Expected_Payment_Date) || parseDateSafe(deal.Trip_Start_Date);
+      const isPaid = op.Payment_Status === "Paid";
+
+      rows.push({
+        dealId: b.id,
+        op,
+        deal,
+        supplierName: supName,
+        supplierKey: supKey,
+        primaryDate,
+        dateIso: primaryDate ? toIsoDateInput(primaryDate) : "",
+        paymentBucket: effectiveBucket,
+        isEstimated,
+        isPostpaid: postpaid,
+        isPaid,
+        amount: parseFloat(op.Grand_Total) || 0,
+        currency: (op.Currency || "USD").trim().toUpperCase(),
+        boNumber: (op.Name || "").trim(),
+        bookingNumber: String(deal.Booking_Number || b.Booking_Number || "").trim(),
+        clientName: (deal.Contact_Name?.name || deal.Deal_Name || "").trim()
+      });
+    });
+  });
+
+  rows.sort((a, b) => {
+    if (!a.primaryDate && !b.primaryDate) return 0;
+    if (!a.primaryDate) return 1;
+    if (!b.primaryDate) return -1;
+    return a.primaryDate.getTime() - b.primaryDate.getTime();
+  });
+
+  return rows;
+}
+
+function populateSupplierFilterDropdown(rows) {
+  const sel = $("spSupplier");
+  if (!sel) return;
+  const prevVal = STATE.supplierPayments.supplier || "ALL";
+  const uniqueSuppliers = [...new Set(rows.map((r) => r.supplierName).filter(Boolean))].sort((a, b) => a.localeCompare(b));
+
+  sel.innerHTML = `<option value="ALL">All Suppliers (${uniqueSuppliers.length})</option>` +
+    uniqueSuppliers.map((s) => `<option value="${escapeHtml(s)}">${escapeHtml(s)}</option>`).join("");
+
+  if (uniqueSuppliers.includes(prevVal)) {
+    sel.value = prevVal;
+  } else {
+    sel.value = "ALL";
+    STATE.supplierPayments.supplier = "ALL";
+  }
+}
+
+function matchesSupplierPaymentsDate(row) {
+  const sp = STATE.supplierPayments;
+  const rangeKey = sp.dateRange || "ALL";
+  if (rangeKey === "ALL") {
+    if (!sp.fromDate && !sp.toDate) return true;
+    return matchesDateRange(row.dateIso, sp.fromDate, sp.toDate);
+  }
+  if (!row.primaryDate) return false;
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  if (rangeKey === "NEXT_7" || rangeKey === "NEXT_14") {
+    const maxDays = rangeKey === "NEXT_7" ? 7 : 14;
+    const diffDays = Math.ceil((row.primaryDate - today) / (1000 * 60 * 60 * 24));
+    return diffDays >= 0 && diffDays <= maxDays;
+  }
+  if (rangeKey === "THIS_MONTH") {
+    return row.primaryDate.getFullYear() === today.getFullYear() && row.primaryDate.getMonth() === today.getMonth();
+  }
+  if (rangeKey === "NEXT_MONTH") {
+    const nextM = new Date(today.getFullYear(), today.getMonth() + 1, 1);
+    return row.primaryDate.getFullYear() === nextM.getFullYear() && row.primaryDate.getMonth() === nextM.getMonth();
+  }
+  return true;
+}
+
+function renderSupplierPaymentsView() {
+  if (!canViewSupplierPayments()) return;
+  const container = $("supplierPaymentsContainer");
+  const countEl = $("supplierPaymentsCount");
+  if (!container) return;
+
+  const allRows = collectSupplierPaymentRows();
+  populateSupplierFilterDropdown(allRows);
+
+  const sp = STATE.supplierPayments;
+  const searchTerm = (sp.search || "").trim().toLowerCase();
+
+  const filtered = allRows.filter((r) => {
+    if (!matchesSupplierPaymentsDate(r)) return false;
+    if (sp.paymentType !== "ALL" && r.paymentBucket !== sp.paymentType) return false;
+    if (sp.payStatus === "UNPAID" && r.isPaid) return false;
+    if (sp.payStatus === "PAID" && !r.isPaid) return false;
+    if (sp.supplier !== "ALL" && r.supplierName !== sp.supplier) return false;
+    if (searchTerm) {
+      const hay = `${r.boNumber} ${r.bookingNumber} ${r.supplierName} ${r.clientName} ${r.op.Payment_Status || ""}`.toLowerCase();
+      if (!hay.includes(searchTerm)) return false;
+    }
+    return true;
+  });
+
+  if (countEl) countEl.textContent = String(filtered.length);
+
+  if (!filtered.length) {
+    container.innerHTML = `<div class="empty-state">No supplier operations match these filters. Try adjusting date range, supplier, payment type, or click Refresh Operations.</div>`;
+    return;
+  }
+
+  const labelMap = {
+    BANK_TRANSFER: "Bank Transfer",
+    CARD: "Card / Brex",
+    PAYPAL: "PayPal",
+    POSTPAID: "Postpago",
+    OTHER: "Other / Unknown"
+  };
+
+  container.innerHTML = `
+    <table>
+      <thead>
+        <tr>
+          <th>Service Date / BO</th>
+          <th>Supplier</th>
+          <th>Booking / Client</th>
+          <th>Payment Type (Common)</th>
+          <th>Payment Status</th>
+          <th>Amount</th>
+          <th>Action</th>
+        </tr>
+      </thead>
+      <tbody>
+        ${filtered.map((r) => {
+          const badgeCls = r.paymentBucket === "BANK_TRANSFER"
+            ? "badge-info"
+            : (r.paymentBucket === "POSTPAID"
+              ? "badge-hotel"
+              : (r.paymentBucket === "OTHER" ? "badge-warn" : "badge-ok"));
+          const typeLabel = labelMap[r.paymentBucket] || r.paymentBucket;
+          const estTag = r.isEstimated ? ` <span class="subtitle">(common)</span>` : "";
+          const payStatusCls = r.isPaid ? "badge-ok" : (r.op.Payment_Status === "Programmed Payment" ? "badge-info" : "badge-warn");
+
+          return `
+            <tr>
+              <td>${getOperationDateColumnHtml(r.op)}</td>
+              <td><strong>${escapeHtml(r.supplierName)}</strong></td>
+              <td>
+                <div class="mono"><strong>#${escapeHtml(r.bookingNumber || "N/A")}</strong></div>
+                <div class="product-clean-sub">${escapeHtml(r.clientName || "-")}</div>
+              </td>
+              <td>
+                <span class="badge ${badgeCls}">${escapeHtml(typeLabel)}</span>${estTag}
+              </td>
+              <td>
+                <span class="badge ${payStatusCls}">${escapeHtml(r.op.Payment_Status || "Awaiting Payment")}</span>
+                ${r.op.Expected_Payment_Date ? `<div class="product-clean-sub">Due: ${escapeHtml(fmtDateDisplay(r.op.Expected_Payment_Date))}</div>` : ""}
+              </td>
+              <td class="mono"><strong>${escapeHtml(fmtMoney(r.amount, r.currency))}</strong></td>
+              <td>
+                <button type="button" class="btn btn-secondary btn-sm" onclick="openPayModal('${r.dealId}', '${r.op.id}')">Manage / Pay</button>
+              </td>
+            </tr>
+          `;
+        }).join("")}
+      </tbody>
+    </table>
+  `;
+}
+
+function bindSupplierPaymentsEvents() {
+  if (supplierPaymentsEventsBound) return;
+  supplierPaymentsEventsBound = true;
+
+  const syncCustomRangeVisibility = () => {
+    const isCustom = ($("spDateRange")?.value || "ALL") === "ALL";
+    $("spFromDate")?.classList.toggle("hidden", !isCustom);
+    $("spToDate")?.classList.toggle("hidden", !isCustom);
+  };
+
+  syncCustomRangeVisibility();
+
+  $("spDateRange")?.addEventListener("change", (e) => {
+    STATE.supplierPayments.dateRange = e.target.value || "ALL";
+    syncCustomRangeVisibility();
+    renderSupplierPaymentsView();
+  });
+
+  $("spFromDate")?.addEventListener("change", (e) => {
+    STATE.supplierPayments.fromDate = e.target.value || "";
+    renderSupplierPaymentsView();
+  });
+
+  $("spToDate")?.addEventListener("change", (e) => {
+    STATE.supplierPayments.toDate = e.target.value || "";
+    renderSupplierPaymentsView();
+  });
+
+  $("spPaymentType")?.addEventListener("change", (e) => {
+    STATE.supplierPayments.paymentType = e.target.value || "ALL";
+    renderSupplierPaymentsView();
+  });
+
+  $("spPayStatus")?.addEventListener("change", (e) => {
+    STATE.supplierPayments.payStatus = e.target.value || "ALL";
+    renderSupplierPaymentsView();
+  });
+
+  $("spSupplier")?.addEventListener("change", (e) => {
+    STATE.supplierPayments.supplier = e.target.value || "ALL";
+    renderSupplierPaymentsView();
+  });
+
+  $("spSearchInput")?.addEventListener("input", (e) => {
+    const val = e.target.value || "";
+    STATE.supplierPayments.search = val;
+    $("btnSpClearSearch")?.classList.toggle("hidden", val.length === 0);
+    renderSupplierPaymentsView();
+  });
+
+  $("btnSpClearSearch")?.addEventListener("click", () => {
+    if ($("spSearchInput")) $("spSearchInput").value = "";
+    STATE.supplierPayments.search = "";
+    $("btnSpClearSearch")?.classList.add("hidden");
+    renderSupplierPaymentsView();
+  });
+
+  $("btnSpResetFilters")?.addEventListener("click", () => {
+    STATE.supplierPayments = {
+      paymentType: "ALL",
+      payStatus: "ALL",
+      supplier: "ALL",
+      dateRange: "ALL",
+      fromDate: "",
+      toDate: "",
+      search: ""
+    };
+    if ($("spDateRange")) $("spDateRange").value = "ALL";
+    if ($("spFromDate")) $("spFromDate").value = "";
+    if ($("spToDate")) $("spToDate").value = "";
+    if ($("spPaymentType")) $("spPaymentType").value = "ALL";
+    if ($("spPayStatus")) $("spPayStatus").value = "ALL";
+    if ($("spSupplier")) $("spSupplier").value = "ALL";
+    if ($("spSearchInput")) $("spSearchInput").value = "";
+    $("btnSpClearSearch")?.classList.add("hidden");
+    syncCustomRangeVisibility();
+    renderSupplierPaymentsView();
+  });
+
+  $("btnRefreshSupplierPayments")?.addEventListener("click", async () => {
+    const targets = STATE.filteredBookings.length ? STATE.filteredBookings : STATE.bookings;
+    if (!targets.length) {
+      renderSupplierPaymentsView();
+      return;
+    }
+    showToast("Refreshing operations from CRM...");
+    for (let i = 0; i < targets.length; i += 2) {
+      const chunk = targets.slice(i, i + 2);
+      await Promise.all(chunk.map((b) => fetchOperationsForDeal(b.id)));
+    }
+    renderSupplierPaymentsView();
+    showToast("Supplier operations updated.");
+  });
+}
+
+async function initSupplierPaymentsView(forceRefresh = false) {
+  if (!canViewSupplierPayments()) return;
+  bindSupplierPaymentsEvents();
+
+  const targets = STATE.filteredBookings.length ? STATE.filteredBookings : STATE.bookings;
+  const missing = targets.filter((b) => !Array.isArray(STATE.operationsByDeal[b.id]) || forceRefresh);
+
+  if (missing.length > 0) {
+    const container = $("supplierPaymentsContainer");
+    if (container && !collectSupplierPaymentRows().length) {
+      container.innerHTML = `<div class="empty-state">Loading operations for Supplier Payments...</div>`;
+    }
+    for (let i = 0; i < missing.length; i += 2) {
+      const chunk = missing.slice(i, i + 2);
+      await Promise.all(chunk.map((b) => fetchOperationsForDeal(b.id)));
+    }
+  }
+
+  renderSupplierPaymentsView();
+}
