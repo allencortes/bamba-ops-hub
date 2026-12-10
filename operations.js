@@ -1410,7 +1410,7 @@ async function submitOperationUpdate() {
   }
 }
 
-// --- INDEPENDENT SUPPLIER PAYMENTS VIEW (FAST DESC LOAD BY BILL_DATE / TRIP START DATE + INSTANT LOCAL FILTERS) ---
+// --- INDEPENDENT SUPPLIER PAYMENTS VIEW (FAST DESC LOAD + DEFAULT UNPAID FILTER + HISTORIC WINDOW SUPPORT) ---
 let supplierPaymentsEventsBound = false;
 let supplierPaymentsFetchGen = 0;
 
@@ -1456,6 +1456,11 @@ function getSupplierActiveWindow() {
     toIso: customTo,
     bounded: Boolean(fromDt || toDt)
   };
+}
+
+function getSupplierMaxPagesForRange(rangeKey) {
+  if (rangeKey === "NEXT_7" || rangeKey === "NEXT_14") return 5;
+  return 18;
 }
 
 function isDateWithinWindow(dt, win) {
@@ -1514,11 +1519,11 @@ async function fetchIndependentSupplierOperations(forceRefresh = false) {
 
   const container = $("supplierPaymentsContainer");
   if (container) {
-    container.innerHTML = `<div class="empty-state">Loading recent &amp; upcoming supplier operations (${escapeHtml(win.fromIso || "Start")} → ${escapeHtml(win.toIso || "End")})...</div>`;
+    container.innerHTML = `<div class="empty-state">Loading supplier operations (${escapeHtml(win.fromIso || "Nov 1+")} → ${escapeHtml(win.toIso || "End")})...</div>`;
   }
 
   try {
-    const maxPages = 5;
+    const maxPages = getSupplierMaxPagesForRange(sp.dateRange || "NEXT_7");
     let page = 1;
     let more = true;
     const collectedInWindow = [];
@@ -1575,8 +1580,9 @@ async function fetchIndependentSupplierOperations(forceRefresh = false) {
     sp.loadedRangeKey = rangeSignature;
     renderSupplierPaymentsView("");
 
-    if (collectedInWindow.length > 0) {
-      hydrateDealsForSupplierRows(collectedInWindow, myGen).then(() => {
+    const unpaidForHydration = collectedInWindow.filter((op) => op.Payment_Status !== "Paid");
+    if (unpaidForHydration.length > 0) {
+      hydrateDealsForSupplierRows(unpaidForHydration, myGen).then(() => {
         if (myGen === supplierPaymentsFetchGen && STATE.activeTab === "supplier-payments") {
           renderSupplierPaymentsView("");
         }
@@ -1696,15 +1702,20 @@ function renderSupplierPaymentsView(progressLabel = "") {
   if (!container) return;
 
   const allRows = collectSupplierPaymentRows();
-  populateSupplierFilterDropdown(allRows);
-
   const sp = STATE.supplierPayments;
+  const activePayStatus = sp.payStatus || "UNPAID";
+
+  const rowsForSupplierList = allRows.filter((r) => {
+    if (!matchesSupplierPaymentsDate(r)) return false;
+    if (activePayStatus === "UNPAID" && r.isPaid) return false;
+    if (activePayStatus === "PAID" && !r.isPaid) return false;
+    return true;
+  });
+  populateSupplierFilterDropdown(rowsForSupplierList);
+
   const searchTerm = (sp.search || "").trim().toLowerCase();
 
-  const filtered = allRows.filter((r) => {
-    if (!matchesSupplierPaymentsDate(r)) return false;
-    if (sp.payStatus === "UNPAID" && r.isPaid) return false;
-    if (sp.payStatus === "PAID" && !r.isPaid) return false;
+  const filtered = rowsForSupplierList.filter((r) => {
     if (sp.supplier !== "ALL" && r.supplierName !== sp.supplier) return false;
     if (searchTerm) {
       const hay = `${r.boNumber} ${r.bookingNumber} ${r.supplierName} ${r.clientName} ${r.op.Payment_Status || ""}`.toLowerCase();
@@ -1720,7 +1731,7 @@ function renderSupplierPaymentsView(progressLabel = "") {
     : "";
 
   if (!filtered.length) {
-    container.innerHTML = `${progressBanner}<div class="empty-state">No supplier operations match these filters. Try adjusting date range, supplier, payment status, or click Refresh Operations.</div>`;
+    container.innerHTML = `${progressBanner}<div class="empty-state">No unpaid supplier operations match these filters. Try adjusting date range, supplier, payment status, or click Refresh Operations.</div>`;
     return;
   }
 
@@ -1771,6 +1782,10 @@ function bindSupplierPaymentsEvents() {
   if (supplierPaymentsEventsBound) return;
   supplierPaymentsEventsBound = true;
 
+  if (!STATE.supplierPayments.payStatus) {
+    STATE.supplierPayments.payStatus = "UNPAID";
+  }
+
   const syncCustomRangeVisibility = () => {
     const isCustom = ($("spDateRange")?.value || "NEXT_7") === "ALL";
     $("spFromDate")?.classList.toggle("hidden", !isCustom);
@@ -1779,6 +1794,9 @@ function bindSupplierPaymentsEvents() {
 
   if ($("spDateRange")) {
     $("spDateRange").value = STATE.supplierPayments.dateRange || "NEXT_7";
+  }
+  if ($("spPayStatus")) {
+    $("spPayStatus").value = STATE.supplierPayments.payStatus || "UNPAID";
   }
   syncCustomRangeVisibility();
 
@@ -1799,7 +1817,7 @@ function bindSupplierPaymentsEvents() {
   });
 
   $("spPayStatus")?.addEventListener("change", (e) => {
-    STATE.supplierPayments.payStatus = e.target.value || "ALL";
+    STATE.supplierPayments.payStatus = e.target.value || "UNPAID";
     renderSupplierPaymentsView();
   });
 
@@ -1834,7 +1852,7 @@ function bindSupplierPaymentsEvents() {
       loaded: prevLoaded,
       loading: false,
       loadedRangeKey: prevRangeKey,
-      payStatus: "ALL",
+      payStatus: "UNPAID",
       supplier: "ALL",
       dateRange: "NEXT_7",
       fromDate: "",
@@ -1845,7 +1863,7 @@ function bindSupplierPaymentsEvents() {
     if ($("spDateRange")) $("spDateRange").value = "NEXT_7";
     if ($("spFromDate")) $("spFromDate").value = "";
     if ($("spToDate")) $("spToDate").value = "";
-    if ($("spPayStatus")) $("spPayStatus").value = "ALL";
+    if ($("spPayStatus")) $("spPayStatus").value = "UNPAID";
     if ($("spSupplier")) $("spSupplier").value = "ALL";
     if ($("spSearchInput")) $("spSearchInput").value = "";
     $("btnSpClearSearch")?.classList.add("hidden");
