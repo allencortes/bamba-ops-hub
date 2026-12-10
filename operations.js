@@ -21,19 +21,22 @@ function restoreCachedCatalogs() {
   return false;
 }
 
-async function fetchAllRecordsPaged(entityName, maxPages = 6) {
+async function fetchAllRecordsPaged(entityName, maxPages = 6, sortBy = "", sortOrder = "asc") {
   const all = [];
   let page = 1;
   let more = true;
 
   while (more && page <= maxPages) {
     try {
-      const res = await ZOHO.CRM.API.getAllRecords({
+      const query = {
         Entity: entityName,
-        sort_order: "asc",
+        sort_order: sortOrder,
         per_page: 200,
         page
-      });
+      };
+      if (sortBy) query.sort_by = sortBy;
+
+      const res = await ZOHO.CRM.API.getAllRecords(query);
       const batch = Array.isArray(res?.data) ? res.data : [];
       all.push(...batch);
       more = Boolean(res?.info?.more_records) && batch.length > 0;
@@ -170,6 +173,9 @@ function getOperationServiceLines(op) {
 function getOperationPrimaryDate(op) {
   if (!op) return null;
   const fullOp = STATE.opFullRecord[op.id] || op;
+  if (fullOp.Bill_Date || op.Bill_Date) {
+    return parseDateSafe(fullOp.Bill_Date || op.Bill_Date);
+  }
   const subLines = Array.isArray(fullOp.Product_Details) ? fullOp.Product_Details : [];
   if (subLines.length > 0) {
     const validDates = subLines
@@ -178,7 +184,7 @@ function getOperationPrimaryDate(op) {
       .sort((a, b) => a.getTime() - b.getTime());
     if (validDates.length > 0) return validDates[0];
   }
-  return parseDateSafe(fullOp.Bill_Date || op.Bill_Date);
+  return null;
 }
 
 function getOperationBooksInternalId(op) {
@@ -192,7 +198,18 @@ function getOperationBooksInternalId(op) {
   ).trim();
 }
 
-function buildOperationIdLinksHtml(fullOp, fallbackOp) {
+function buildOperationReferenceString(deal, op) {
+  if (op?.Xero_Bill_Name && String(op.Xero_Bill_Name).trim()) {
+    return String(op.Xero_Bill_Name).trim();
+  }
+  const clientName = deal?.Contact_Name?.name || deal?.Deal_Name || op?.Booking_Name?.name || "";
+  const boNum = op?.Name || "";
+  const bkNum = deal?.Booking_Number || op?.Booking_Number || "";
+  const fullRef = [clientName, boNum, bkNum].map((s) => String(s || "").trim()).filter(Boolean).join(" | ");
+  return fullRef || boNum || "BO-NEW";
+}
+
+function buildOperationIdLinksHtml(fullOp, fallbackOp, deal = null) {
   const boLabel = (fullOp?.Name || fallbackOp?.Name || "Syncing...").trim();
   const booksInternalId = getOperationBooksInternalId(fullOp) || getOperationBooksInternalId(fallbackOp);
   const hasValidBo = boLabel && boLabel !== "Syncing...";
@@ -201,32 +218,33 @@ function buildOperationIdLinksHtml(fullOp, fallbackOp) {
     return `<div class="mono subtitle" style="font-size:11px;">Syncing...</div>`;
   }
 
+  const fullRef = buildOperationReferenceString(deal, fullOp || fallbackOp);
   const poUrl = buildZohoBooksPoUrl(boLabel, booksInternalId);
   return `
-    <div class="mono subtitle" style="font-size:11px; display:flex; align-items:center; gap:5px; margin-top:2px;">
+    <div class="mono subtitle" style="font-size:11px; display:flex; align-items:center; gap:5px; margin-top:2px; max-width:190px;">
       <a
         href="${escapeHtml(poUrl)}"
         target="_blank"
         rel="noopener noreferrer"
         onclick="event.stopPropagation()"
-        title="Open Purchase Order ${escapeHtml(boLabel)} in Zoho Books"
-        style="color:var(--primary, #0f62fe); font-weight:700; text-decoration:none; border-bottom:1px solid rgba(15,98,254,0.35);"
-      >${escapeHtml(boLabel)} ↗</a>
+        title="${escapeHtml(fullRef)}"
+        style="color:var(--primary, #0f62fe); font-weight:700; text-decoration:none; border-bottom:1px solid rgba(15,98,254,0.35); overflow:hidden; text-overflow:ellipsis; white-space:nowrap; min-width:0; flex:1;"
+      >${escapeHtml(fullRef)} ↗</a>
       <button
         type="button"
         class="copy-btn-mini"
-        style="padding:1px 4px; font-size:10px;"
-        onclick="copyText(event, '${escapeJsAttr(boLabel)}', 'Operation ID')"
-        title="Copy ${escapeHtml(boLabel)}"
+        style="padding:1px 4px; font-size:10px; flex-shrink:0;"
+        onclick="copyText(event, '${escapeJsAttr(fullRef)}', 'Full Reference')"
+        title="Copy ${escapeHtml(fullRef)}"
       >📋</button>
     </div>
   `;
 }
 
-function getOperationDateColumnHtml(op) {
+function getOperationDateColumnHtml(op, deal = null) {
   const fullOp = STATE.opFullRecord[op.id] || op;
   const subLines = Array.isArray(fullOp.Product_Details) ? fullOp.Product_Details : [];
-  const idRowHtml = buildOperationIdLinksHtml(fullOp, op);
+  const idRowHtml = buildOperationIdLinksHtml(fullOp, op, deal);
 
   if (subLines.length > 1) {
     const validDates = subLines
@@ -321,17 +339,6 @@ function renderOperationServicesCell(dealId, op) {
     : "";
 
   return `${itemsHtml}${metaBadgesHtml}${notesHtml}`;
-}
-
-function buildOperationReferenceString(deal, op) {
-  if (op?.Xero_Bill_Name && String(op.Xero_Bill_Name).trim()) {
-    return String(op.Xero_Bill_Name).trim();
-  }
-  const clientName = deal?.Contact_Name?.name || deal?.Deal_Name || op?.Booking_Name?.name || "";
-  const boNum = op?.Name || "";
-  const bkNum = deal?.Booking_Number || op?.Booking_Number || "";
-  const fullRef = [clientName, boNum, bkNum].map((s) => String(s || "").trim()).filter(Boolean).join(" | ");
-  return fullRef || boNum || "BO-NEW";
 }
 
 // --- CHECKLIST AUTO-MATCH & PROGRESS CALCULATION ---
@@ -1403,7 +1410,7 @@ async function submitOperationUpdate() {
   }
 }
 
-// --- INDEPENDENT SUPPLIER PAYMENTS VIEW (FAST PARALLEL/CHUNKED LOAD + INSTANT LOCAL FILTERS) ---
+// --- INDEPENDENT SUPPLIER PAYMENTS VIEW (FAST LOAD BY BILL_DATE / TRIP START DATE + INSTANT LOCAL FILTERS) ---
 let supplierPaymentsEventsBound = false;
 let supplierPaymentsFetchGen = 0;
 
@@ -1416,109 +1423,53 @@ function addDaysToIso(isoStr, days) {
 function getSupplierActiveWindow() {
   const sp = STATE.supplierPayments;
   const rangeKey = sp.dateRange || "NEXT_7";
-  const todayIso = toIsoDateInput(new Date());
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+  const todayIso = toIsoDateInput(today);
 
   if (rangeKey === "NEXT_7") {
-    return { fromIso: todayIso, toIso: addDaysToIso(todayIso, 7), bounded: true };
+    return { fromDt: today, toDt: new Date(today.getFullYear(), today.getMonth(), today.getDate() + 7), fromIso: todayIso, toIso: addDaysToIso(todayIso, 7), bounded: true };
   }
   if (rangeKey === "NEXT_14") {
-    return { fromIso: todayIso, toIso: addDaysToIso(todayIso, 14), bounded: true };
+    return { fromDt: today, toDt: new Date(today.getFullYear(), today.getMonth(), today.getDate() + 14), fromIso: todayIso, toIso: addDaysToIso(todayIso, 14), bounded: true };
   }
   if (rangeKey === "THIS_MONTH") {
-    const now = new Date();
-    const startIso = toIsoDateInput(new Date(now.getFullYear(), now.getMonth(), 1));
-    const endIso = toIsoDateInput(new Date(now.getFullYear(), now.getMonth() + 1, 0));
-    return { fromIso: startIso, toIso: endIso, bounded: true };
+    const startDt = new Date(today.getFullYear(), today.getMonth(), 1);
+    const endDt = new Date(today.getFullYear(), today.getMonth() + 1, 0);
+    return { fromDt: startDt, toDt: endDt, fromIso: toIsoDateInput(startDt), toIso: toIsoDateInput(endDt), bounded: true };
   }
   if (rangeKey === "NEXT_MONTH") {
-    const now = new Date();
-    const startIso = toIsoDateInput(new Date(now.getFullYear(), now.getMonth() + 1, 1));
-    const endIso = toIsoDateInput(new Date(now.getFullYear(), now.getMonth() + 2, 0));
-    return { fromIso: startIso, toIso: endIso, bounded: true };
+    const startDt = new Date(today.getFullYear(), today.getMonth() + 1, 1);
+    const endDt = new Date(today.getFullYear(), today.getMonth() + 2, 0);
+    return { fromDt: startDt, toDt: endDt, fromIso: toIsoDateInput(startDt), toIso: toIsoDateInput(endDt), bounded: true };
   }
 
   const customFrom = (sp.fromDate || "").trim();
   const customTo = (sp.toDate || "").trim();
-  if (customFrom || customTo) {
-    const startIso = customFrom || customTo;
-    const endIso = customTo || addDaysToIso(startIso, 6);
-    return { fromIso: startIso, toIso: endIso, bounded: true };
-  }
+  const fromDt = customFrom ? parseDateSafe(customFrom) : null;
+  const toDt = customTo ? parseDateSafe(customTo) : null;
 
-  return { fromIso: todayIso, toIso: addDaysToIso(todayIso, 7), bounded: true };
+  return {
+    fromDt,
+    toDt,
+    fromIso: customFrom,
+    toIso: customTo,
+    bounded: Boolean(fromDt || toDt)
+  };
 }
 
-function buildThreeDayChunks(fromIso, toIso) {
-  const startDt = parseDateSafe(fromIso);
-  const endDt = parseDateSafe(toIso);
-  if (!startDt || !endDt) return [];
-
-  const a = startDt.getTime() <= endDt.getTime() ? startDt : endDt;
-  const b = startDt.getTime() <= endDt.getTime() ? endDt : startDt;
-
-  const chunks = [];
-  let cursor = new Date(a.getFullYear(), a.getMonth(), a.getDate());
-  const limit = new Date(b.getFullYear(), b.getMonth(), b.getDate());
-
-  while (cursor.getTime() <= limit.getTime()) {
-    const chunkStart = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate());
-    const chunkEndCandidate = new Date(cursor.getFullYear(), cursor.getMonth(), cursor.getDate() + 2);
-    const chunkEnd = chunkEndCandidate.getTime() <= limit.getTime() ? chunkEndCandidate : limit;
-
-    chunks.push({
-      fromIso: toIsoDateInput(chunkStart),
-      toIso: toIsoDateInput(chunkEnd)
-    });
-
-    cursor = new Date(chunkEnd.getFullYear(), chunkEnd.getMonth(), chunkEnd.getDate() + 1);
-  }
-
-  return chunks;
+function isDateWithinWindow(dt, win) {
+  if (!win?.bounded) return true;
+  if (!dt) return false;
+  if (win.fromDt && dt.getTime() < win.fromDt.getTime()) return false;
+  if (win.toDt && dt.getTime() > win.toDt.getTime()) return false;
+  return true;
 }
 
-async function fetchBillsForThreeDayChunk(chunkFromIso, chunkToIso) {
-  const criteria = `((Bill_Date:greater_equal:${chunkFromIso})and(Bill_Date:less_equal:${chunkToIso}))`;
-  const collected = [];
-  let page = 1;
-  let more = true;
-
-  while (more && page <= 3) {
-    try {
-      const res = await ZOHO.CRM.API.searchRecord({
-        Entity: "Bills",
-        Type: "criteria",
-        Query: criteria,
-        page,
-        per_page: 200
-      });
-      const batch = Array.isArray(res?.data) ? res.data : [];
-      collected.push(...batch);
-      more = Boolean(res?.info?.more_records) && batch.length > 0;
-      page++;
-    } catch (err) {
-      more = false;
-    }
-  }
-
-  return collected;
-}
-
-function mergeBillsIntoSupplierState(billsBatch) {
-  const sp = STATE.supplierPayments;
-  const byId = new Map((sp.opsRecords || []).map((o) => [o.id, o]));
-
-  (Array.isArray(billsBatch) ? billsBatch : []).forEach((op) => {
-    if (!op || !op.id || op.Bill_Status === "Cancelled") return;
-    byId.set(op.id, { ...(byId.get(op.id) || {}), ...op });
-  });
-
-  sp.opsRecords = [...byId.values()];
-}
-
-async function hydrateDealsForSupplierChunk(billsBatch, myGen) {
+async function hydrateDealsForSupplierRows(opsList, myGen) {
   const sp = STATE.supplierPayments;
   const dealIds = [...new Set(
-    (Array.isArray(billsBatch) ? billsBatch : [])
+    (Array.isArray(opsList) ? opsList : [])
       .map((op) => op.Booking_Name?.id || "")
       .filter((id) => Boolean(id) && !sp.dealsById[id] && !STATE.bookings.some((b) => b.id === id))
   )];
@@ -1549,7 +1500,7 @@ async function fetchIndependentSupplierOperations(forceRefresh = false) {
   const win = getSupplierActiveWindow();
   const rangeSignature = `${win.fromIso}__${win.toIso}`;
 
-  if (!forceRefresh && sp.loaded && sp.loadedRangeKey === rangeSignature && Array.isArray(sp.opsRecords) && sp.opsRecords.length > 0) {
+  if (!forceRefresh && sp.loaded && sp.loadedRangeKey === rangeSignature && Array.isArray(sp.opsRecords)) {
     renderSupplierPaymentsView("");
     return;
   }
@@ -1561,39 +1512,32 @@ async function fetchIndependentSupplierOperations(forceRefresh = false) {
     sp.loaded = false;
   }
 
-  const chunks = buildThreeDayChunks(win.fromIso, win.toIso);
   const container = $("supplierPaymentsContainer");
-  if (container && !sp.opsRecords.length) {
-    container.innerHTML = `<div class="empty-state">Loading supplier operations (${escapeHtml(win.fromIso)} → ${escapeHtml(win.toIso)})...</div>`;
+  if (container) {
+    container.innerHTML = `<div class="empty-state">Loading supplier operations by Trip Start Date (${escapeHtml(win.fromIso || "Start")} → ${escapeHtml(win.toIso || "End")})...</div>`;
   }
 
   try {
-    for (let i = 0; i < chunks.length; i += 2) {
-      if (myGen !== supplierPaymentsFetchGen) return;
-      const groupChunks = chunks.slice(i, i + 2);
-      const batchResults = await Promise.all(
-        groupChunks.map((ch) => fetchBillsForThreeDayChunk(ch.fromIso, ch.toIso))
-      );
-      if (myGen !== supplierPaymentsFetchGen) return;
+    const allBills = await fetchAllRecordsPaged("Bills", 20, "Bill_Date", "asc");
+    if (myGen !== supplierPaymentsFetchGen) return;
 
-      const combinedBatch = batchResults.flat();
-      mergeBillsIntoSupplierState(combinedBatch);
-      const lastChunk = groupChunks[groupChunks.length - 1];
-      renderSupplierPaymentsView(`Range ${win.fromIso} → ${lastChunk.toIso}`);
+    const activeBills = (Array.isArray(allBills) ? allBills : []).filter((op) => {
+      if (!op || !op.id || op.Bill_Status === "Cancelled") return false;
+      const serviceDt = getOperationPrimaryDate(op);
+      return isDateWithinWindow(serviceDt, win);
+    });
 
-      if (combinedBatch.length > 0) {
-        hydrateDealsForSupplierChunk(combinedBatch, myGen).then(() => {
-          if (myGen === supplierPaymentsFetchGen && STATE.activeTab === "supplier-payments") {
-            renderSupplierPaymentsView(sp.loading ? `Range ${win.fromIso} → ${lastChunk.toIso}` : "");
-          }
-        });
-      }
-    }
+    sp.opsRecords = activeBills;
+    sp.loaded = true;
+    sp.loadedRangeKey = rangeSignature;
+    renderSupplierPaymentsView("");
 
-    if (myGen === supplierPaymentsFetchGen) {
-      sp.loaded = true;
-      sp.loadedRangeKey = rangeSignature;
-      renderSupplierPaymentsView("");
+    if (activeBills.length > 0) {
+      hydrateDealsForSupplierRows(activeBills, myGen).then(() => {
+        if (myGen === supplierPaymentsFetchGen && STATE.activeTab === "supplier-payments") {
+          renderSupplierPaymentsView("");
+        }
+      });
     }
   } catch (err) {
     console.error("Error loading Bills for Supplier Payments:", err);
@@ -1758,7 +1702,7 @@ function renderSupplierPaymentsView(progressLabel = "") {
 
           return `
             <tr>
-              <td>${getOperationDateColumnHtml(r.op)}</td>
+              <td>${getOperationDateColumnHtml(r.op, r.deal)}</td>
               <td><strong>${escapeHtml(r.supplierName)}</strong></td>
               <td>
                 <div class="mono"><strong>#${escapeHtml(r.bookingNumber || "N/A")}</strong></div>
