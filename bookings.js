@@ -2461,12 +2461,16 @@ function renderExpandedBookingBody(b) {
       const resBadge = op.Bill_Status === "Cancelled" ? "badge-danger" : (isConfirmed ? "badge-ok" : "badge-warn");
       const billPayBadge = op.Payment_Status === "Paid" ? "badge-ok" : (op.Payment_Status === "Programmed Payment" ? "badge-info" : "badge-warn");
       const opCurrency = op.Currency || "USD";
+      const fullOpRef = buildOperationReferenceString(full, op);
 
       return `
         <tr>
           <td>${getOperationDateColumnHtml(op)}</td>
           <td><strong>${escapeHtml(op.Supplier_Vendor_Name?.name || "No Supplier")}</strong></td>
-          <td>${renderOperationServicesCell(b.id, op)}</td>
+          <td>
+            <div class="product-clean-sub copy-inline" style="margin-bottom:4px; font-weight:600;" onclick="copyText(event, '${escapeJsAttr(fullOpRef)}', 'Full Reference')" title="Click to copy full reference">Ref: ${escapeHtml(fullOpRef)}</div>
+            ${renderOperationServicesCell(b.id, op)}
+          </td>
           <td><span class="badge ${resBadge}">${escapeHtml(op.Bill_Status || "N/A")}</span></td>
           <td>
             <span class="badge ${billPayBadge}">${escapeHtml(op.Payment_Status || "Awaiting Payment")}</span>
