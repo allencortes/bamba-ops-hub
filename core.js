@@ -71,6 +71,15 @@ const STATE = {
     minDays: "",
     maxDays: "",
     completedMode: "NORMAL" // NORMAL | BOTTOM | HIDE
+  },
+  supplierPayments: {
+    paymentType: "ALL",
+    payStatus: "ALL",
+    supplier: "ALL",
+    dateRange: "ALL",
+    fromDate: "",
+    toDate: "",
+    search: ""
   }
 };
 
@@ -521,6 +530,29 @@ function canManageOwner() {
   if (roleName && MANAGEMENT_ROLES.some((r) => roleName.includes(r))) return true;
 
   return false;
+}
+
+function canViewSupplierPayments() {
+  const user = STATE.currentUser;
+  if (!user) return false;
+  const email = (user.email || user.email_id || "").trim().toLowerCase();
+  return Boolean(email && MANAGEMENT_EMAILS.includes(email));
+}
+
+function syncSupplierPaymentsTabVisibility() {
+  const tabBtn = $("tabBtnSupplierPayments");
+  if (!tabBtn) return;
+  const allowed = canViewSupplierPayments();
+  tabBtn.classList.toggle("hidden", !allowed);
+  if (!allowed && STATE.activeTab === "supplier-payments") {
+    STATE.activeTab = "operations";
+    document.querySelectorAll("#mainTabs .tab-btn").forEach((b) => {
+      b.classList.toggle("active", b.dataset.tab === "operations");
+    });
+    document.querySelectorAll(".tab-view").forEach((view) => {
+      view.classList.toggle("hidden", view.id !== "tab-operations");
+    });
+  }
 }
 
 function escapeHtml(str) {
@@ -1013,6 +1045,7 @@ async function runBootSequence(triggerSource) {
   try {
     const userRes = await ZOHO.CRM.CONFIG.getCurrentUser();
     STATE.currentUser = userRes?.users?.[0] || null;
+    syncSupplierPaymentsTabVisibility();
 
     setSdkStatusDot("ok", `Zoho Connected (${STATE.currentUser?.full_name || "Active"})`);
 
@@ -1239,6 +1272,10 @@ function bindEvents() {
   document.querySelectorAll("#mainTabs .tab-btn").forEach((btn) => {
     btn.addEventListener("click", () => {
       const target = btn.dataset.tab;
+      if (target === "supplier-payments" && !canViewSupplierPayments()) {
+        showToast("Supplier Payments is currently restricted.");
+        return;
+      }
       STATE.activeTab = target;
 
       document.querySelectorAll("#mainTabs .tab-btn").forEach((b) => b.classList.remove("active"));
@@ -1250,6 +1287,9 @@ function bindEvents() {
 
       if (target === "finance") renderFinanceOverview();
       if (target === "groups" && typeof initGroupsView === "function") initGroupsView(false);
+      if (target === "supplier-payments" && typeof initSupplierPaymentsView === "function") {
+        initSupplierPaymentsView(false);
+      }
     });
   });
 
