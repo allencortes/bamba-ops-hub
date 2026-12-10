@@ -1,4 +1,4 @@
-// OPS Hub v2.4.6 — operations.js: 3-Day Chunked Supplier Payments Loading, Progressive Paint, Live Hydration on Manage/Pay, Editable Costs, Explicit Paid Status, Two-Step Books Bill/Payment Sync, Service Notes & Books PO Links
+// OPS Hub v2.4.6 — operations.js: Fast Supplier Payments Loading, Scheduled Future Payment Bill Creation, Full Reference & Existing Workflows
 
 function sleepMs(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -327,10 +327,11 @@ function buildOperationReferenceString(deal, op) {
   if (op?.Xero_Bill_Name && String(op.Xero_Bill_Name).trim()) {
     return String(op.Xero_Bill_Name).trim();
   }
-  const clientName = deal?.Contact_Name?.name || deal?.Deal_Name || "Client";
-  const boNum = op?.Name || "BO-NEW";
-  const bkNum = deal?.Booking_Number || "";
-  return [clientName, boNum, bkNum].filter(Boolean).join(" | ");
+  const clientName = deal?.Contact_Name?.name || deal?.Deal_Name || op?.Booking_Name?.name || "";
+  const boNum = op?.Name || "";
+  const bkNum = deal?.Booking_Number || op?.Booking_Number || "";
+  const fullRef = [clientName, boNum, bkNum].map((s) => String(s || "").trim()).filter(Boolean).join(" | ");
+  return fullRef || boNum || "BO-NEW";
 }
 
 // --- CHECKLIST AUTO-MATCH & PROGRESS CALCULATION ---
@@ -777,6 +778,7 @@ async function submitBulkOperations() {
 
     if (isScheduled) {
       billPayload.Expected_Payment_Date = first.payDate;
+      billPayload.Create_Bill = true;
     }
 
     if (isPaidNow) {
@@ -897,7 +899,7 @@ window.openPayModal = async function (dealId, opId) {
     STATE.expandedBookingId = resolvedDealId;
   }
 
-  const deal = resolveDealForOperation(resolvedDealId, baseOp);
+  let deal = resolveDealForOperation(resolvedDealId, baseOp);
 
   const wrap = $("opServicesEditorWrap");
   if (wrap) {
@@ -927,7 +929,23 @@ window.openPayModal = async function (dealId, opId) {
   const op = STATE.opFullRecord[opId] || baseOp;
   STATE.editingOpRecord = op;
 
-  const meta = getOpMeta(resolvedDealId, opId);
+  const effectiveDealId = resolvedDealId || op.Booking_Name?.id || "";
+  if (effectiveDealId && !deal && typeof ZOHO?.CRM?.API?.getRecord === "function") {
+    try {
+      const dRes = await ZOHO.CRM.API.getRecord({ Entity: "Deals", RecordID: effectiveDealId });
+      if (dRes?.data?.[0]) {
+        deal = dRes.data[0];
+        STATE.dealFullRecord[effectiveDealId] = dRes.data[0];
+        if (STATE.supplierPayments?.dealsById) {
+          STATE.supplierPayments.dealsById[effectiveDealId] = dRes.data[0];
+        }
+      }
+    } catch (dErr) {
+      console.warn("Could not hydrate deal for reference string:", dErr);
+    }
+  }
+
+  const meta = getOpMeta(effectiveDealId, opId);
   const opCurrency = (op.Currency || "USD").trim().toUpperCase();
   const isBillLocked = Boolean(op.Books_Bill_ID) || (op.Payment_Status === "Paid" && Boolean(op.st_Payment_to_Books));
 
@@ -967,7 +985,7 @@ window.openPayModal = async function (dealId, opId) {
     $("payDetailsNotes").value = op.Details_of_Product || "";
   }
   if ($("payPassengerDetails")) {
-    $("payPassengerDetails").value = op.Passenger_Details || (resolvedDealId ? buildSupplierPassengerDetailsText(resolvedDealId) : "");
+    $("payPassengerDetails").value = op.Passenger_Details || (effectiveDealId ? buildSupplierPassengerDetailsText(effectiveDealId) : "");
   }
 
   const lines = getOperationServiceLines(op);
@@ -1182,18 +1200,52 @@ async function submitOperationUpdate() {
         showToast("Please select an Expected Payment Date.");
         return;
       }
-      baseUpdatePayload.Payment_Status = "Programmed Payment";
-      baseUpdatePayload.Expected_Payment_Date = expDate;
 
-      showToast("Updating Operation in Zoho CRM...");
+      if (subformChanged) {
+        showToast("Step 1/2: Updating PO amounts in Zoho CRM...");
+        await ZOHO.CRM.API.updateRecord({
+          Entity: "Bills",
+          APIData: baseUpdatePayload,
+          Trigger: ["workflow"]
+        });
+        await sleepMs(1200);
+      } else {
+        await ZOHO.CRM.API.updateRecord({
+          Entity: "Bills",
+          APIData: baseUpdatePayload,
+          Trigger: ["workflow"]
+        });
+      }
+
+      const hasExistingBill = Boolean(String(op.Books_Bill_ID || "").trim());
+      if (!hasExistingBill && op.Create_Bill === true) {
+        await ZOHO.CRM.API.updateRecord({
+          Entity: "Bills",
+          APIData: { id: opId, Create_Bill: false }
+        });
+        await sleepMs(350);
+      }
+
+      const schedulePayload = {
+        id: opId,
+        Payment_Status: "Programmed Payment",
+        Expected_Payment_Date: expDate
+      };
+      if (!hasExistingBill) {
+        schedulePayload.Create_Bill = true;
+      }
+
+      showToast("Scheduling payment & creating open Bill in Zoho Books...");
       await Promise.all([
         ZOHO.CRM.API.updateRecord({
           Entity: "Bills",
-          APIData: baseUpdatePayload,
+          APIData: schedulePayload,
           Trigger: ["workflow"]
         }),
         ...metaTasks
       ]);
+
+      await sleepMs(1600);
     } else if (payAction === "PAID_NOW") {
       const pDate = $("payDate")?.value || toIsoDateInput(new Date());
       const enteredAmount = parseFloat($("payAmount")?.value);
@@ -1294,7 +1346,23 @@ async function submitOperationUpdate() {
       autoMatchChecklistWithOperations(dealId);
     }
 
-    const refreshedOp = STATE.opFullRecord[opId];
+    let refreshedOp = STATE.opFullRecord[opId];
+    if (!refreshedOp && !String(opId).startsWith("temp_") && typeof ZOHO?.CRM?.API?.getRecord === "function") {
+      try {
+        const freshRes = await ZOHO.CRM.API.getRecord({ Entity: "Bills", RecordID: opId });
+        if (freshRes?.data?.[0]) {
+          refreshedOp = freshRes.data[0];
+          STATE.opFullRecord[opId] = refreshedOp;
+          if (Array.isArray(STATE.supplierPayments?.opsRecords)) {
+            const spIdx = STATE.supplierPayments.opsRecords.findIndex((o) => o.id === opId);
+            if (spIdx > -1) STATE.supplierPayments.opsRecords[spIdx] = { ...STATE.supplierPayments.opsRecords[spIdx], ...refreshedOp };
+          }
+        }
+      } catch (e) {
+        console.warn("Could not refresh operation after save:", e);
+      }
+    }
+
     const booksSyncRejected =
       payAction === "PAID_NOW" &&
       Boolean($("paySendBooks")?.checked) &&
@@ -1304,16 +1372,23 @@ async function submitOperationUpdate() {
       !refreshedOp.nd_Payment_to_Books &&
       !refreshedOp.rd_Payment_to_Books;
 
+    const scheduledBillMissing =
+      payAction === "SCHEDULED" &&
+      refreshedOp &&
+      !refreshedOp.Books_Bill_ID;
+
     toggleModal("payModal", false);
 
     if (STATE.activeTab === "supplier-payments") {
-      await initSupplierPaymentsView(true);
+      renderSupplierPaymentsView("");
     } else if (STATE.bookings.length > 0) {
       applyFilters();
     }
 
     if (booksSyncRejected) {
       showToast("⚠️ Saved in CRM, but Zoho Books rejected Bill/Payment. Check Operation Notes ('Payments - Zoho Books').", 6000);
+    } else if (scheduledBillMissing) {
+      showToast("Scheduled in CRM; if Zoho Books Bill didn't appear yet, check the Create_Bill workflow/function in Zoho.", 6000);
     } else {
       showToast("Operation updated successfully!");
     }
@@ -1328,7 +1403,7 @@ async function submitOperationUpdate() {
   }
 }
 
-// --- INDEPENDENT SUPPLIER PAYMENTS VIEW (3-DAY CHUNKED FETCH + PROGRESSIVE RENDER) ---
+// --- INDEPENDENT SUPPLIER PAYMENTS VIEW (FAST PARALLEL/CHUNKED LOAD + INSTANT LOCAL FILTERS) ---
 let supplierPaymentsEventsBound = false;
 let supplierPaymentsFetchGen = 0;
 
@@ -1362,7 +1437,6 @@ function getSupplierActiveWindow() {
     return { fromIso: startIso, toIso: endIso, bounded: true };
   }
 
-  // Custom Range: if user set fromDate and/or toDate, bound it; if both empty, default to a manageable 7-day chunked window from today
   const customFrom = (sp.fromDate || "").trim();
   const customTo = (sp.toDate || "").trim();
   if (customFrom || customTo) {
@@ -1449,9 +1523,11 @@ async function hydrateDealsForSupplierChunk(billsBatch, myGen) {
       .filter((id) => Boolean(id) && !sp.dealsById[id] && !STATE.bookings.some((b) => b.id === id))
   )];
 
-  for (let i = 0; i < dealIds.length; i += 3) {
+  if (!dealIds.length) return;
+
+  for (let i = 0; i < dealIds.length; i += 6) {
     if (myGen !== supplierPaymentsFetchGen) return;
-    const batchIds = dealIds.slice(i, i + 3);
+    const batchIds = dealIds.slice(i, i + 6);
     await Promise.all(
       batchIds.map(async (dId) => {
         try {
@@ -1465,9 +1541,6 @@ async function hydrateDealsForSupplierChunk(billsBatch, myGen) {
         }
       })
     );
-    if (i + 3 < dealIds.length) {
-      await sleepMs(120);
-    }
   }
 }
 
@@ -1477,7 +1550,7 @@ async function fetchIndependentSupplierOperations(forceRefresh = false) {
   const rangeSignature = `${win.fromIso}__${win.toIso}`;
 
   if (!forceRefresh && sp.loaded && sp.loadedRangeKey === rangeSignature && Array.isArray(sp.opsRecords) && sp.opsRecords.length > 0) {
-    renderSupplierPaymentsView();
+    renderSupplierPaymentsView("");
     return;
   }
 
@@ -1491,27 +1564,29 @@ async function fetchIndependentSupplierOperations(forceRefresh = false) {
   const chunks = buildThreeDayChunks(win.fromIso, win.toIso);
   const container = $("supplierPaymentsContainer");
   if (container && !sp.opsRecords.length) {
-    container.innerHTML = `<div class="empty-state">Loading supplier operations in 3-day blocks (${escapeHtml(win.fromIso)} → ${escapeHtml(win.toIso)})...</div>`;
+    container.innerHTML = `<div class="empty-state">Loading supplier operations (${escapeHtml(win.fromIso)} → ${escapeHtml(win.toIso)})...</div>`;
   }
 
   try {
-    for (let idx = 0; idx < chunks.length; idx++) {
+    for (let i = 0; i < chunks.length; i += 2) {
       if (myGen !== supplierPaymentsFetchGen) return;
-      const ch = chunks[idx];
-      const batch = await fetchBillsForThreeDayChunk(ch.fromIso, ch.toIso);
+      const groupChunks = chunks.slice(i, i + 2);
+      const batchResults = await Promise.all(
+        groupChunks.map((ch) => fetchBillsForThreeDayChunk(ch.fromIso, ch.toIso))
+      );
       if (myGen !== supplierPaymentsFetchGen) return;
 
-      mergeBillsIntoSupplierState(batch);
-      renderSupplierPaymentsView(`Block ${idx + 1}/${chunks.length} (${ch.fromIso} to ${ch.toIso})`);
+      const combinedBatch = batchResults.flat();
+      mergeBillsIntoSupplierState(combinedBatch);
+      const lastChunk = groupChunks[groupChunks.length - 1];
+      renderSupplierPaymentsView(`Range ${win.fromIso} → ${lastChunk.toIso}`);
 
-      if (batch.length > 0) {
-        await hydrateDealsForSupplierChunk(batch, myGen);
-        if (myGen !== supplierPaymentsFetchGen) return;
-        renderSupplierPaymentsView(`Block ${idx + 1}/${chunks.length} (${ch.fromIso} to ${ch.toIso})`);
-      }
-
-      if (idx + 1 < chunks.length) {
-        await sleepMs(160);
+      if (combinedBatch.length > 0) {
+        hydrateDealsForSupplierChunk(combinedBatch, myGen).then(() => {
+          if (myGen === supplierPaymentsFetchGen && STATE.activeTab === "supplier-payments") {
+            renderSupplierPaymentsView(sp.loading ? `Range ${win.fromIso} → ${lastChunk.toIso}` : "");
+          }
+        });
       }
     }
 
@@ -1654,7 +1729,7 @@ function renderSupplierPaymentsView(progressLabel = "") {
   if (countEl) countEl.textContent = String(filtered.length);
 
   const progressBanner = progressLabel
-    ? `<div style="padding:6px 12px; background:#eff6ff; color:#1e40af; font-size:11.5px; border-bottom:1px solid #dbeafe;">⏳ Loading in 3-day blocks: <strong>${escapeHtml(progressLabel)}</strong></div>`
+    ? `<div style="padding:6px 12px; background:#eff6ff; color:#1e40af; font-size:11.5px; border-bottom:1px solid #dbeafe;">⏳ Loading supplier operations: <strong>${escapeHtml(progressLabel)}</strong></div>`
     : "";
 
   if (!filtered.length) {
@@ -1715,10 +1790,8 @@ function bindSupplierPaymentsEvents() {
     $("spToDate")?.classList.toggle("hidden", !isCustom);
   };
 
-  if ($("spDateRange") && !STATE.supplierPayments.dateRange) {
-    $("spDateRange").value = "NEXT_7";
-  } else if ($("spDateRange") && STATE.supplierPayments.dateRange === "NEXT_7") {
-    $("spDateRange").value = "NEXT_7";
+  if ($("spDateRange")) {
+    $("spDateRange").value = STATE.supplierPayments.dateRange || "NEXT_7";
   }
   syncCustomRangeVisibility();
 
@@ -1794,7 +1867,7 @@ function bindSupplierPaymentsEvents() {
   });
 
   $("btnRefreshSupplierPayments")?.addEventListener("click", async () => {
-    showToast("Refreshing supplier operations in 3-day blocks...");
+    showToast("Refreshing supplier operations...");
     await fetchIndependentSupplierOperations(true);
     showToast("Supplier operations updated.");
   });
