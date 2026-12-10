@@ -1,4 +1,4 @@
-// OPS Hub v2.4.5 — core.js: Constants, State, Utilities, Extra Filters, Zoho Books PO Links & Bootloader
+// OPS Hub v2.4.6 — core.js: Constants, State, Utilities, Extra Filters, Zoho Books PO Links & Bootloader
 const CHECKLIST_FIELD_API = "OPS_Service_Checklist_Data";
 const OP_NOTES_FIELD_API = "OPS_Operations_Notes_Data";
 const GROUP_HOTEL_TRACKING_FIELD_API = "Group_Hotel_Tracking";
@@ -77,9 +77,10 @@ const STATE = {
     dealsById: {},
     loaded: false,
     loading: false,
+    loadedRangeKey: "",
     payStatus: "ALL",
     supplier: "ALL",
-    dateRange: "ALL",
+    dateRange: "NEXT_7",
     fromDate: "",
     toDate: "",
     search: ""
