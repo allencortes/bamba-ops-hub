@@ -1351,7 +1351,7 @@ async function fetchIndependentSupplierOperations(forceRefresh = false) {
     const dealIds = [...new Set(
       activeBills
         .map((op) => op.Booking_Name?.id || "")
-        .filter((id) => Boolean(id) && !STATE.dealsById[id] && !STATE.bookings.some((b) => b.id === id))
+        .filter((id) => Boolean(id) && !sp.dealsById[id] && !STATE.bookings.some((b) => b.id === id))
     )];
 
     for (let i = 0; i < dealIds.length; i += 5) {
