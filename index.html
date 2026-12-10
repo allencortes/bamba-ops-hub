@@ -14,6 +14,7 @@
         <button class="tab-btn active" data-tab="operations">Operations</button>
         <button class="tab-btn" data-tab="finance">Finance</button>
         <button class="tab-btn" data-tab="groups">Groups</button>
+        <button class="tab-btn hidden" id="tabBtnSupplierPayments" data-tab="supplier-payments">Supplier Payments</button>
       </nav>
     </div>
 
@@ -153,6 +154,63 @@
             <tr><td colspan="8" class="empty-state">Select Groups tab to load Group Departures...</td></tr>
           </tbody>
         </table>
+      </div>
+    </div>
+
+    <!-- TAB 4: SUPPLIER PAYMENTS (THURSDAY BATCH & SUPPLIER STATEMENTS) -->
+    <div id="tab-supplier-payments" class="tab-view hidden">
+      <div class="section-header">
+        <div>
+          <h2>Supplier Payments (<span id="supplierPaymentsCount">0</span>)</h2>
+          <span class="subtitle">Operation-level view for Thursday Bank Transfer batches, supplier statements &amp; postpaid tracking</span>
+        </div>
+        <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
+          <button type="button" class="btn btn-secondary btn-sm" id="btnRefreshSupplierPayments">↻ Refresh Operations</button>
+        </div>
+      </div>
+
+      <div class="filter-section-box" style="margin-bottom:14px;">
+        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+          <select id="spDateRange" title="Service / Due Date Range">
+            <option value="ALL" selected>Custom Range</option>
+            <option value="NEXT_7">Next 7 Days</option>
+            <option value="NEXT_14">Next 14 Days</option>
+            <option value="THIS_MONTH">This Month</option>
+            <option value="NEXT_MONTH">Next Month</option>
+          </select>
+          <input type="date" id="spFromDate" title="From Date" />
+          <input type="date" id="spToDate" title="To Date" />
+
+          <select id="spPaymentType" title="Payment Method / Postpaid">
+            <option value="ALL" selected>All Payment Types</option>
+            <option value="BANK_TRANSFER">Bank Transfer</option>
+            <option value="CARD">Card / Brex</option>
+            <option value="PAYPAL">PayPal</option>
+            <option value="POSTPAID">Postpago</option>
+            <option value="OTHER">Other / Unknown</option>
+          </select>
+
+          <select id="spPayStatus" title="Paid / Unpaid Status">
+            <option value="ALL" selected>All Payment Statuses</option>
+            <option value="UNPAID">Unpaid / Pending</option>
+            <option value="PAID">Paid</option>
+          </select>
+
+          <select id="spSupplier" title="Filter by Supplier">
+            <option value="ALL" selected>All Suppliers</option>
+          </select>
+
+          <div class="search-input-wrap">
+            <input type="text" id="spSearchInput" class="search-compact" placeholder="🔍 Search BO#, booking, supplier..." />
+            <button type="button" id="btnSpClearSearch" class="search-clear-btn hidden" title="Clear search">✕</button>
+          </div>
+
+          <button type="button" class="btn btn-secondary btn-sm" id="btnSpResetFilters">Reset</button>
+        </div>
+      </div>
+
+      <div class="table-wrapper" id="supplierPaymentsContainer">
+        <div class="empty-state">Select Supplier Payments tab to inspect operations...</div>
       </div>
     </div>
   </main>
