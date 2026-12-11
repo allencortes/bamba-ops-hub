@@ -106,6 +106,20 @@ async function ensureCatalogsLoaded() {
   await STATE.catalogsLoadingPromise;
 }
 
+function buildServiceNotesText(entries) {
+  if (!Array.isArray(entries) || !entries.length) return "";
+  return entries
+    .map((entry) => {
+      const note = String(entry?.note || "").trim();
+      if (!note) return "";
+      const svcNum = entry?.index || 1;
+      const svcName = sanitizeServiceTitle(entry?.serviceName || `Service ${svcNum}`);
+      return `Service ${svcNum} - ${svcName}: ${note}`;
+    })
+    .filter(Boolean)
+    .join("\n");
+}
+
 // --- SERVICE LINES EXTRACTION & NORMALIZATION ---
 function getOperationServiceLines(op) {
   if (!op) return [];
@@ -315,8 +329,9 @@ function renderOperationServicesCell(dealId, op) {
       `;
     }).join("");
 
-    const notesHtml = fullOp.Details_of_Product
-      ? `<div class="product-clean-sub" style="margin-top:4px;">📝 ${escapeHtml(fullOp.Details_of_Product)}</div>`
+    const serviceNotesVal = fullOp.Service_Notes || "";
+    const notesHtml = serviceNotesVal
+      ? `<div class="product-clean-sub" style="margin-top:4px; white-space:pre-line;">📝 ${escapeHtml(serviceNotesVal)}</div>`
       : "";
 
     return `<div class="service-line-list">${linesHtml}</div>${metaBadgesHtml}${notesHtml}`;
@@ -334,8 +349,9 @@ function renderOperationServicesCell(dealId, op) {
       </div>`
     : `<div class="product-clean-title">${escapeHtml(cleanProd.title)}</div>`;
 
-  const notesHtml = op.Details_of_Product
-    ? `<div class="product-clean-sub" style="margin-top:4px;">📝 ${escapeHtml(op.Details_of_Product)}</div>`
+  const fallbackNotesVal = op.Service_Notes || "";
+  const notesHtml = fallbackNotesVal
+    ? `<div class="product-clean-sub" style="margin-top:4px; white-space:pre-line;">📝 ${escapeHtml(fallbackNotesVal)}</div>`
     : "";
 
   return `${itemsHtml}${metaBadgesHtml}${notesHtml}`;
@@ -757,10 +773,12 @@ async function submitBulkOperations() {
       return itemObj;
     });
 
-    const notesWithService = rows
-      .filter((r) => Boolean(r.note))
-      .map((r) => (rows.length > 1 ? `${r.serviceName}: ${r.note}` : r.note));
-    const combinedDetailsOfProduct = notesWithService.join(" | ");
+    const serviceNotesEntries = rows.map((r, idx) => ({
+      index: idx + 1,
+      serviceName: r.serviceName,
+      note: r.note
+    }));
+    const combinedServiceNotes = buildServiceNotesText(serviceNotesEntries);
 
     const grandTotal = Number(rows.reduce((sum, r) => sum + r.lineTotal, 0).toFixed(2));
     const isPaidNow = first.payFlow === "PAID_NOW";
@@ -777,7 +795,7 @@ async function submitBulkOperations() {
       Payment_Status: isPaidNow ? "Paid" : (isScheduled ? "Programmed Payment" : "Awaiting Payment"),
       Group_Departure_Operation: isGroupDeparture,
       Passenger_Details: manifestText,
-      Details_of_Product: combinedDetailsOfProduct,
+      Service_Notes: combinedServiceNotes,
       Accommodation_Pick_up_Point: b.Accommodation_Pick_up_Point || "",
       Flight_Details: b.Flight_Details || "",
       Product_Details: productDetailsPayload
@@ -989,7 +1007,7 @@ window.openPayModal = async function (dealId, opId) {
     $("payHubOpNote").value = meta.note || "";
   }
   if ($("payDetailsNotes")) {
-    $("payDetailsNotes").value = op.Details_of_Product || "";
+    $("payDetailsNotes").value = op.Service_Notes || "";
   }
   if ($("payPassengerDetails")) {
     $("payPassengerDetails").value = op.Passenger_Details || (effectiveDealId ? buildSupplierPassengerDetailsText(effectiveDealId) : "");
@@ -1024,6 +1042,7 @@ window.openPayModal = async function (dealId, opId) {
               class="op-service-edit-row"
               data-line-key="${escapeHtml(lKey)}"
               data-idx="${idx}"
+              data-service-name="${escapeHtml(line.name)}"
               data-orig-date="${escapeHtml(line.date)}"
               data-orig-time="${escapeHtml(line.time)}"
               data-orig-pax="${origPax}"
@@ -1124,12 +1143,14 @@ async function submitOperationUpdate() {
   const updatedLinesMeta = {};
   const existingSubform = Array.isArray(op.Product_Details) ? [...op.Product_Details] : null;
   const collectedDates = [];
+  const rowNoteEntries = [];
   let subformChanged = false;
   let computedNewGrandTotal = 0;
 
   lineRows.forEach((tr) => {
     const lKey = tr.dataset.lineKey;
     const idx = parseInt(tr.dataset.idx, 10);
+    const rowSvcName = tr.dataset.serviceName || `Service ${idx + 1}`;
     const origDate = tr.dataset.origDate || "";
     const origTime = tr.dataset.origTime || "";
     const origPax = parseInt(tr.dataset.origPax, 10) || 1;
@@ -1147,6 +1168,14 @@ async function submitOperationUpdate() {
 
     computedNewGrandTotal += Number((newPax * newCost).toFixed(2));
     if (dateVal) collectedDates.push(dateVal);
+
+    if (noteVal) {
+      rowNoteEntries.push({
+        index: idx + 1,
+        serviceName: rowSvcName,
+        note: noteVal
+      });
+    }
 
     if (confVal || noteVal) {
       updatedLinesMeta[lKey] = { conf: confVal, note: noteVal };
@@ -1175,10 +1204,13 @@ async function submitOperationUpdate() {
     }
   });
 
+  const formattedRowNotes = buildServiceNotesText(rowNoteEntries);
+  const finalServiceNotes = formattedRowNotes || detailsNotes;
+
   const baseUpdatePayload = {
     id: opId,
     Bill_Status: newStatus,
-    Details_of_Product: detailsNotes,
+    Service_Notes: finalServiceNotes,
     Passenger_Details: passengerDetails
   };
 
@@ -1591,7 +1623,6 @@ async function fetchIndependentSupplierOperations(forceRefresh = false) {
 
       more = Boolean(res?.info?.more_records) && batch.length === 200;
 
-      // Only stop early once a full batch has explicit dates older than fromDt and we already searched at least 4 pages
       if (win.fromDt && page >= 4 && datedCountInBatch > 0 && olderThanFromCount === datedCountInBatch) {
         break;
       }
