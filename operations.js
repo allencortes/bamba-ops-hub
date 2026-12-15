@@ -1509,12 +1509,18 @@ function isDateWithinWindow(dt, win) {
   return true;
 }
 
-function getSupplierConfirmationBadgeHtml(op) {
+function isOperationConfirmed(op) {
   const statusVal = String(op?.Bill_Status || "").trim();
-  const isConfirmed =
+  return (
     statusVal === "Supplier Confirmed" ||
     statusVal === "Traveler Confirmation Sent" ||
-    statusVal === "Trip Ended";
+    statusVal === "Trip Ended"
+  );
+}
+
+function getSupplierConfirmationBadgeHtml(op) {
+  const statusVal = String(op?.Bill_Status || "").trim();
+  const isConfirmed = isOperationConfirmed(op);
 
   if (isConfirmed) {
     return `
@@ -1526,6 +1532,29 @@ function getSupplierConfirmationBadgeHtml(op) {
   return `
     <span class="badge badge-warn">Not Confirmed</span>
     <div class="product-clean-sub">${escapeHtml(statusVal || "Awaiting Confirmation")}</div>
+  `;
+}
+
+function getSupplierServiceNames(op) {
+  const lines = getOperationServiceLines(op);
+  const names = lines.map((l) => sanitizeServiceTitle(l?.name || "")).filter(Boolean);
+  if (names.length > 0) return [...new Set(names)];
+
+  const parsed = parseCleanProductDetails(op?.Product_Deatails || "");
+  const fallbackNames = (parsed.items || []).map((it) => sanitizeServiceTitle(it?.name || "")).filter(Boolean);
+  if (fallbackNames.length > 0) return [...new Set(fallbackNames)];
+
+  const opTitle = sanitizeServiceTitle(op?.Name || "Operation Service");
+  return opTitle ? [opTitle] : ["Operation Service"];
+}
+
+function getSupplierServiceCellHtml(op) {
+  const serviceNames = getSupplierServiceNames(op);
+  if (!serviceNames.length) return `<span class="subtitle">-</span>`;
+  return `
+    <div class="service-line-list">
+      ${serviceNames.map((name) => `<div class="service-line-item"><strong>${escapeHtml(name)}</strong></div>`).join("")}
+    </div>
   `;
 }
 
@@ -1665,8 +1694,9 @@ function resolveDealInfoForSupplierRow(op) {
 
   const bookingNumber = String(deal?.Booking_Number || op?.Booking_Number || "").trim();
   const clientName = String(deal?.Contact_Name?.name || deal?.Deal_Name || op?.Booking_Name?.name || "").trim();
+  const brand = String(op?.Sales_Platform || deal?.Sales_Platform || "").trim();
 
-  return { dealId, deal, bookingNumber, clientName };
+  return { dealId, deal, bookingNumber, clientName, brand };
 }
 
 function collectSupplierPaymentRows() {
@@ -1678,9 +1708,11 @@ function collectSupplierPaymentRows() {
     if (!op || op.Bill_Status === "Cancelled") return;
     const fullOp = STATE.opFullRecord[op.id] || op;
     const supName = (fullOp.Supplier_Vendor_Name?.name || op.Supplier_Vendor_Name?.name || "No Supplier").trim();
-    const { dealId, deal, bookingNumber, clientName } = resolveDealInfoForSupplierRow(fullOp);
+    const { dealId, deal, bookingNumber, clientName, brand } = resolveDealInfoForSupplierRow(fullOp);
     const primaryDate = getOperationPrimaryDate(fullOp) || parseDateSafe(fullOp.Expected_Payment_Date) || parseDateSafe(deal?.Trip_Start_Date);
     const isPaid = fullOp.Payment_Status === "Paid";
+    const isConfirmed = isOperationConfirmed(fullOp);
+    const serviceNames = getSupplierServiceNames(fullOp);
 
     rows.push({
       dealId,
@@ -1690,6 +1722,10 @@ function collectSupplierPaymentRows() {
       primaryDate,
       dateIso: primaryDate ? toIsoDateInput(primaryDate) : "",
       isPaid,
+      isConfirmed,
+      brand,
+      serviceNames,
+      serviceText: serviceNames.join(" • "),
       amount: parseFloat(fullOp.Grand_Total) || 0,
       currency: (fullOp.Currency || "USD").trim().toUpperCase(),
       boNumber: (fullOp.Name || "").trim(),
@@ -1760,12 +1796,17 @@ function renderSupplierPaymentsView(progressLabel = "") {
 
   const allRows = collectSupplierPaymentRows();
   const sp = STATE.supplierPayments;
-  const activePayStatus = sp.payStatus || "UNPAID";
+  const activePayStatus = sp.payStatus || "ALL";
+  const activeConfStatus = sp.confStatus || "ALL";
+  const activeBrand = sp.brand || "ALL";
 
   const rowsForSupplierList = allRows.filter((r) => {
     if (!matchesSupplierPaymentsDate(r)) return false;
     if (activePayStatus === "UNPAID" && r.isPaid) return false;
     if (activePayStatus === "PAID" && !r.isPaid) return false;
+    if (activeConfStatus === "CONFIRMED" && !r.isConfirmed) return false;
+    if (activeConfStatus === "UNCONFIRMED" && r.isConfirmed) return false;
+    if (activeBrand !== "ALL" && !matchesBrandFilter(r.brand, activeBrand)) return false;
     return true;
   });
   populateSupplierFilterDropdown(rowsForSupplierList);
@@ -1775,7 +1816,7 @@ function renderSupplierPaymentsView(progressLabel = "") {
   const filtered = rowsForSupplierList.filter((r) => {
     if (sp.supplier !== "ALL" && r.supplierName !== sp.supplier) return false;
     if (searchTerm) {
-      const hay = `${r.boNumber} ${r.bookingNumber} ${r.supplierName} ${r.clientName} ${r.op.Payment_Status || ""} ${r.op.Bill_Status || ""}`.toLowerCase();
+      const hay = `${r.boNumber} ${r.bookingNumber} ${r.supplierName} ${r.clientName} ${r.serviceText} ${r.brand} ${r.op.Payment_Status || ""} ${r.op.Bill_Status || ""}`.toLowerCase();
       if (!hay.includes(searchTerm)) return false;
     }
     return true;
@@ -1788,7 +1829,7 @@ function renderSupplierPaymentsView(progressLabel = "") {
     : "";
 
   if (!filtered.length) {
-    container.innerHTML = `${progressBanner}<div class="empty-state">No unpaid supplier operations match these filters. Try adjusting date range, supplier, payment status, or click Refresh Operations.</div>`;
+    container.innerHTML = `${progressBanner}<div class="empty-state">No supplier operations match these filters. Try adjusting date range, confirmation status, brand, supplier, payment status, or click Refresh Operations.</div>`;
     return;
   }
 
@@ -1799,6 +1840,7 @@ function renderSupplierPaymentsView(progressLabel = "") {
         <tr>
           <th>Service Date / BO</th>
           <th>Supplier</th>
+          <th>Service</th>
           <th>Booking / Client</th>
           <th>Confirmation</th>
           <th>Payment Status</th>
@@ -1811,13 +1853,18 @@ function renderSupplierPaymentsView(progressLabel = "") {
           const payStatusCls = r.isPaid
             ? "badge-ok"
             : (r.op.Payment_Status === "Programmed Payment" ? "badge-info" : "badge-warn");
+          const hasTripId = Boolean(r.bookingNumber && r.bookingNumber !== "N/A");
 
           return `
             <tr>
               <td>${getOperationDateColumnHtml(r.op, r.deal)}</td>
               <td><strong>${escapeHtml(r.supplierName)}</strong></td>
+              <td>${getSupplierServiceCellHtml(r.op)}</td>
               <td>
-                <div class="mono"><strong>#${escapeHtml(r.bookingNumber || "N/A")}</strong></div>
+                <div class="mono" style="display:flex; align-items:center; gap:5px;">
+                  <strong>#${escapeHtml(r.bookingNumber || "N/A")}</strong>
+                  ${hasTripId ? `<button type="button" class="copy-btn-mini" style="padding:1px 4px; font-size:10px;" onclick="copyText(event, '${escapeJsAttr(r.bookingNumber)}', 'Trip ID')" title="Copy Trip ID ${escapeHtml(r.bookingNumber)}">📋</button>` : ""}
+                </div>
                 <div class="product-clean-sub">${escapeHtml(r.clientName || "-")}</div>
               </td>
               <td>${getSupplierConfirmationBadgeHtml(r.op)}</td>
@@ -1842,7 +1889,13 @@ function bindSupplierPaymentsEvents() {
   supplierPaymentsEventsBound = true;
 
   if (!STATE.supplierPayments.payStatus) {
-    STATE.supplierPayments.payStatus = "UNPAID";
+    STATE.supplierPayments.payStatus = "ALL";
+  }
+  if (!STATE.supplierPayments.confStatus) {
+    STATE.supplierPayments.confStatus = "ALL";
+  }
+  if (!STATE.supplierPayments.brand) {
+    STATE.supplierPayments.brand = "ALL";
   }
 
   const syncCustomRangeVisibility = () => {
@@ -1855,7 +1908,13 @@ function bindSupplierPaymentsEvents() {
     $("spDateRange").value = STATE.supplierPayments.dateRange || "NEXT_7";
   }
   if ($("spPayStatus")) {
-    $("spPayStatus").value = STATE.supplierPayments.payStatus || "UNPAID";
+    $("spPayStatus").value = STATE.supplierPayments.payStatus || "ALL";
+  }
+  if ($("spConfStatus")) {
+    $("spConfStatus").value = STATE.supplierPayments.confStatus || "ALL";
+  }
+  if ($("spBrand")) {
+    $("spBrand").value = STATE.supplierPayments.brand || "ALL";
   }
   syncCustomRangeVisibility();
 
@@ -1876,7 +1935,17 @@ function bindSupplierPaymentsEvents() {
   });
 
   $("spPayStatus")?.addEventListener("change", (e) => {
-    STATE.supplierPayments.payStatus = e.target.value || "UNPAID";
+    STATE.supplierPayments.payStatus = e.target.value || "ALL";
+    renderSupplierPaymentsView();
+  });
+
+  $("spConfStatus")?.addEventListener("change", (e) => {
+    STATE.supplierPayments.confStatus = e.target.value || "ALL";
+    renderSupplierPaymentsView();
+  });
+
+  $("spBrand")?.addEventListener("change", (e) => {
+    STATE.supplierPayments.brand = e.target.value || "ALL";
     renderSupplierPaymentsView();
   });
 
@@ -1911,7 +1980,9 @@ function bindSupplierPaymentsEvents() {
       loaded: prevLoaded,
       loading: false,
       loadedRangeKey: prevRangeKey,
-      payStatus: "UNPAID",
+      payStatus: "ALL",
+      confStatus: "ALL",
+      brand: "ALL",
       supplier: "ALL",
       dateRange: "NEXT_7",
       fromDate: "",
@@ -1922,7 +1993,9 @@ function bindSupplierPaymentsEvents() {
     if ($("spDateRange")) $("spDateRange").value = "NEXT_7";
     if ($("spFromDate")) $("spFromDate").value = "";
     if ($("spToDate")) $("spToDate").value = "";
-    if ($("spPayStatus")) $("spPayStatus").value = "UNPAID";
+    if ($("spPayStatus")) $("spPayStatus").value = "ALL";
+    if ($("spConfStatus")) $("spConfStatus").value = "ALL";
+    if ($("spBrand")) $("spBrand").value = "ALL";
     if ($("spSupplier")) $("spSupplier").value = "ALL";
     if ($("spSearchInput")) $("spSearchInput").value = "";
     $("btnSpClearSearch")?.classList.add("hidden");
