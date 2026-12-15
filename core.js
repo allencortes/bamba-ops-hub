@@ -5,7 +5,7 @@ const GROUP_HOTEL_TRACKING_FIELD_API = "Group_Hotel_Tracking";
 const ZOHO_BOOKS_ORG_ID = "779537917";
 const MANAGEMENT_PROFILES = ["administrator", "management"];
 const MANAGEMENT_ROLES = ["manager", "management", "ceo", "director"];
-const MANAGEMENT_EMAILS = ["allen@bambatravel.com"];
+const MANAGEMENT_EMAILS = ["allen@bambatravel.com", "leslie@bambatravel.com"];
 const CATALOG_CACHE_KEY = "ops_hub_catalogs_v3";
 const CATALOG_TTL_MS = 12 * 60 * 60 * 1000;
 const USERS_SESSION_KEY = "ops_hub_active_users_v1";
@@ -79,6 +79,8 @@ const STATE = {
     loading: false,
     loadedRangeKey: "",
     payStatus: "ALL",
+    confStatus: "ALL",
+    brand: "ALL",
     supplier: "ALL",
     dateRange: "NEXT_7",
     fromDate: "",
