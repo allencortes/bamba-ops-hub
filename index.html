@@ -162,7 +162,7 @@
       <div class="section-header">
         <div>
           <h2>Supplier Payments (<span id="supplierPaymentsCount">0</span>)</h2>
-          <span class="subtitle">Independent supplier operations view · Filter by date, payment status, supplier, or search</span>
+          <span class="subtitle">Independent supplier operations view · Filter by date, payment status, confirmation status, brand, supplier, or search</span>
         </div>
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
           <button type="button" class="btn btn-secondary btn-sm" id="btnRefreshSupplierPayments">↻ Refresh Operations</button>
@@ -170,7 +170,7 @@
       </div>
 
       <div class="filter-section-box" style="margin-bottom:14px;">
-        <div style="display:flex; flex-wrap:wrap; gap:8px; align-items:center;">
+        <div class="sp-filter-bar">
           <select id="spDateRange" title="Service / Due Date Range">
             <option value="ALL">Custom Range</option>
             <option value="NEXT_7" selected>Next 7 Days</option>
@@ -185,6 +185,19 @@
             <option value="ALL" selected>All Payment Statuses</option>
             <option value="UNPAID">Unpaid / Pending</option>
             <option value="PAID">Paid</option>
+          </select>
+
+          <select id="spConfStatus" title="Supplier Confirmation Status">
+            <option value="ALL" selected>All Confirmation</option>
+            <option value="CONFIRMED">Confirmed</option>
+            <option value="UNCONFIRMED">Not Confirmed</option>
+          </select>
+
+          <select id="spBrand" title="Brand / Platform">
+            <option value="ALL" selected>All Brands</option>
+            <option value="Bamba Travel">Bamba Travel</option>
+            <option value="BeDMC">BeDMC (All DMCs)</option>
+            <option value="Baboo Travel">Baboo Travel</option>
           </select>
 
           <select id="spSupplier" title="Filter by Supplier">
@@ -289,7 +302,7 @@
             id="servicesTextInput"
             rows="7"
             style="width:100%; padding:10px; font-family:monospace; font-size:12px; border:1px solid var(--border, #d1d5db); border-radius:6px;"
-            placeholder="2026-12-01, Hotel Tierra Viva Miraflores, 2026-12-04, Tierra Viva Hotels, 420, 2 Standard Double Rooms&#10;2026-12-02, Full Day Sacred Valley Tour, , Marvelus Travel, 95, Include lunch&#10;2026-12-03, Train Ollantaytambo to Aguas Calientes, , PeruRail, 160, Expedition class"
+            placeholder="2026-12-01, Hotel Tierra Viva Miraflores, 2026-12-04, Tierra Viva Hotels, 420, 2 Standard Double Rooms&#10;2026-12-02, Full Day Guided Sacred Valley Tour, , Marvelus Travel, 95, Include bilingual guide & lunch&#10;2026-12-03, Train Ollantaytambo to Aguas Calientes, , PeruRail, 160, Expedition class"
           ></textarea>
         </div>
 
