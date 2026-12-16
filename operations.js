@@ -2033,4 +2033,3 @@ async function initSupplierPaymentsView(forceRefresh = false) {
   bindSupplierPaymentsEvents();
   await fetchIndependentSupplierOperations(forceRefresh);
 }
-```[cite: 7]
