@@ -367,9 +367,9 @@ function applyFilters() {
   const completedMode = STATE.extraFilters?.completedMode || "NORMAL";
 
   const matched = STATE.bookings.filter((b) => {
-    const matchPlat = matchesBrandFilter(b.Sales_Platform, platform);
+    const matchPlat = isSearching ? true : matchesBrandFilter(b.Sales_Platform, platform);
     const bOwnerId = b.Owner?.id || "UNASSIGNED";
-    const matchOwner = owner === "ALL" || bOwnerId === owner;
+    const matchOwner = isSearching ? true : (owner === "ALL" || bOwnerId === owner);
 
     let matchDate = true;
     if (!isSearching) {
@@ -409,7 +409,16 @@ function applyFilters() {
 }
 
 window.updateBookingOpsStage = async function (e, dealId, newStage) {
-  if (e) e.stopPropagation();
+  if (e) {
+    e.preventDefault();
+    e.stopPropagation();
+  }
+  const selectEl = e?.currentTarget || e?.target || null;
+  if (selectEl) {
+    selectEl.classList.remove("stage-danger", "stage-warn", "stage-info", "stage-ok");
+    selectEl.classList.add(getOpsStageClass(newStage));
+  }
+
   try {
     showToast("Updating Operations Stage...");
     await ZOHO.CRM.API.updateRecord({
@@ -703,10 +712,11 @@ function renderBookingsAccordion() {
             <span class="subtitle">End: ${escapeHtml(fmtDateDisplay(full.Trip_End_Date, "-"))} (${durationDays || "?"}d)</span>
           </div>
 
-          <div class="acc-status-col">
+          <div class="acc-status-col" onclick="event.stopPropagation()">
             <select
               class="ops-stage-select ${stageCls}"
               title="Change Operations Stage"
+              onmousedown="event.stopPropagation()"
               onclick="event.stopPropagation()"
               onchange="updateBookingOpsStage(event, '${b.id}', this.value)"
             >
@@ -725,6 +735,11 @@ function renderBookingsAccordion() {
 }
 
 window.toggleBookingAccordion = async function (dealId) {
+  const activeEl = document.activeElement;
+  if (activeEl && activeEl.classList && activeEl.classList.contains("ops-stage-select")) {
+    return;
+  }
+
   if (STATE.expandedBookingId === dealId) {
     STATE.expandedBookingId = null;
     if (STATE.editingDealId === dealId) STATE.editingDealId = null;
@@ -2461,14 +2476,12 @@ function renderExpandedBookingBody(b) {
       const resBadge = op.Bill_Status === "Cancelled" ? "badge-danger" : (isConfirmed ? "badge-ok" : "badge-warn");
       const billPayBadge = op.Payment_Status === "Paid" ? "badge-ok" : (op.Payment_Status === "Programmed Payment" ? "badge-info" : "badge-warn");
       const opCurrency = op.Currency || "USD";
-    
 
       return `
         <tr>
           <td>${getOperationDateColumnHtml(op)}</td>
           <td><strong>${escapeHtml(op.Supplier_Vendor_Name?.name || "No Supplier")}</strong></td>
           <td>
-           
             ${renderOperationServicesCell(b.id, op)}
           </td>
           <td><span class="badge ${resBadge}">${escapeHtml(op.Bill_Status || "N/A")}</span></td>
