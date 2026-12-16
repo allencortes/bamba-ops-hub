@@ -534,9 +534,7 @@ function resetAllFilters() {
   try {
     localStorage.removeItem(getUserFilterStorageKey());
     sessionStorage.removeItem(USERS_SESSION_KEY);
-  } catch (e) {
-    // ignore
-  }
+  } catch (e) {}
   STATE.initialProgressLoaded = false;
   STATE.operationsByDeal = {};
   STATE.opsHydratedByDeal = {};
@@ -1149,9 +1147,7 @@ function restoreCachedUsers() {
       STATE.crmUsers = parsed.users;
       return true;
     }
-  } catch (e) {
-    // ignore
-  }
+  } catch (e) {}
   return false;
 }
 
@@ -1189,9 +1185,7 @@ async function initApp() {
             ts: Date.now(),
             users: STATE.crmUsers
           }));
-        } catch (e) {
-          // ignore
-        }
+        } catch (e) {}
         if (STATE.expandedBookingId) renderBookingsAccordion();
       })
       .catch((e) => console.warn("Could not fetch CRM users", e));
@@ -1400,6 +1394,3 @@ function toggleModal(id, show) {
   const el = $(id);
   if (el) el.classList.toggle("hidden", !show);
 }
-```[cite: 6]
-
-Si ya pegaste `core.js`, dime y te doy el bloque exacto para `index.html` y luego el de `operations.js`.
