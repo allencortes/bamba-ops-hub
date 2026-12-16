@@ -1157,7 +1157,9 @@ async function initApp() {
   const savedPrefs = loadUserFilterPrefs();
   applySavedFilterPrefs(savedPrefs);
   syncDateFilterInputsVisibility();
-  restoreCachedCatalogs();
+  if (typeof restoreCachedCatalogs === "function") {
+    restoreCachedCatalogs();
+  }
 
   populatePayModalAccounts();
   bindEvents();
