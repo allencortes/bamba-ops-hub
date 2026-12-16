@@ -684,6 +684,21 @@ function addBulkRow(prefill = {}) {
   tbody.appendChild(tr);
 }
 
+async function waitForCreatedOperationsForDeal(dealId, expectedMinCount, maxAttempts = 3, delayMs = 1500) {
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    delete STATE.opsHydratedByDeal[dealId];
+    await fetchOperationsForDeal(dealId);
+    const currentOps = STATE.operationsByDeal[dealId] || [];
+    if (currentOps.length >= expectedMinCount) {
+      return currentOps;
+    }
+    if (attempt < maxAttempts) {
+      await sleepMs(delayMs);
+    }
+  }
+  return STATE.operationsByDeal[dealId] || [];
+}
+
 async function submitBulkOperations() {
   const dealId = STATE.expandedBookingId;
   const b = STATE.dealFullRecord[dealId] || STATE.bookings.find((item) => item.id === dealId);
@@ -844,9 +859,12 @@ async function submitBulkOperations() {
       delete STATE.selectedPlanItemsByDeal[dealId];
     }
 
+    const prevOpsCount = Array.isArray(STATE.operationsByDeal[dealId]) ? STATE.operationsByDeal[dealId].length : 0;
+    (STATE.operationsByDeal[dealId] || []).forEach((existingOp) => {
+      if (existingOp?.id) delete STATE.opFullRecord[existingOp.id];
+    });
     delete STATE.opsHydratedByDeal[dealId];
-    STATE.opFullRecord = {};
-    await fetchOperationsForDeal(dealId);
+    await waitForCreatedOperationsForDeal(dealId, prevOpsCount + recordsToInsert.length, 3, 1500);
     autoMatchChecklistWithOperations(dealId);
 
     toggleModal("bulkModal", false);
@@ -2015,3 +2033,4 @@ async function initSupplierPaymentsView(forceRefresh = false) {
   bindSupplierPaymentsEvents();
   await fetchIndependentSupplierOperations(forceRefresh);
 }
+```[cite: 7]
