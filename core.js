@@ -149,6 +149,22 @@ window.copyText = function (e, text, label = "Text") {
   showToast(`Copied ${label}: ${cleanText}`);
 };
 
+function buildZohoCrmOperationUrl(opId) {
+  const cleanId = String(opId || "").trim();
+  if (!cleanId || cleanId.startsWith("temp_")) return "";
+  return `https://crm.zoho.com/crm/bamba/tab/CustomModule6/${encodeURIComponent(cleanId)}`;
+}
+
+window.openZohoCrmOperation = function (e, opId) {
+  if (e) e.stopPropagation();
+  const url = buildZohoCrmOperationUrl(opId);
+  if (!url) {
+    showToast("Operation ID is still syncing in Zoho CRM.");
+    return;
+  }
+  window.open(url, "_blank", "noopener,noreferrer");
+};
+
 function buildZohoBooksPoUrl(boNumber, booksInternalId = "") {
   const cleanBo = String(boNumber || "").trim();
   const cleanId = String(booksInternalId || "").trim();
@@ -1384,3 +1400,6 @@ function toggleModal(id, show) {
   const el = $(id);
   if (el) el.classList.toggle("hidden", !show);
 }
+```[cite: 6]
+
+Si ya pegaste `core.js`, dime y te doy el bloque exacto para `index.html` y luego el de `operations.js`.
