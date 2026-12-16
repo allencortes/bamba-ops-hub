@@ -1483,6 +1483,165 @@ async function submitOperationUpdate() {
 // --- INDEPENDENT SUPPLIER PAYMENTS VIEW (FAST DESC LOAD + DEFAULT UNPAID FILTER + CONFIRMATION STATUS COLUMN) ---
 let supplierPaymentsEventsBound = false;
 let supplierPaymentsFetchGen = 0;
+let supplierPaymentsBulkUpdating = false;
+
+function getSelectedSupplierOpIdsSet() {
+  if (!Array.isArray(STATE.supplierPayments.selectedIds)) {
+    STATE.supplierPayments.selectedIds = [];
+  }
+  return new Set(STATE.supplierPayments.selectedIds.map((id) => String(id)));
+}
+
+function setSelectedSupplierOpIds(idSet) {
+  STATE.supplierPayments.selectedIds = [...idSet].map((id) => String(id));
+}
+
+function syncSupplierBulkActionBar(visibleRowIds = []) {
+  const bar = $("spBulkActionBar");
+  const countEl = $("spBulkSelectedCount");
+  const markBtn = $("btnSpBulkMarkCredit");
+  const clearBtn = $("btnSpBulkClearSelection");
+  const selectAllChk = $("spSelectAllVisible");
+
+  const selectedSet = getSelectedSupplierOpIdsSet();
+  const selectedCount = selectedSet.size;
+
+  if (countEl) {
+    countEl.textContent = `${selectedCount} selected`;
+  }
+  if (bar) {
+    bar.classList.toggle("hidden", selectedCount === 0);
+  }
+  if (markBtn) {
+    markBtn.disabled = supplierPaymentsBulkUpdating || selectedCount === 0;
+    markBtn.textContent = supplierPaymentsBulkUpdating ? "Marking Credit..." : "Mark Selected as Credit";
+  }
+  if (clearBtn) {
+    clearBtn.disabled = supplierPaymentsBulkUpdating || selectedCount === 0;
+  }
+  if (selectAllChk) {
+    const visIds = visibleRowIds.map((id) => String(id));
+    selectAllChk.checked = visIds.length > 0 && visIds.every((id) => selectedSet.has(id));
+    selectAllChk.indeterminate = visIds.some((id) => selectedSet.has(id)) && !selectAllChk.checked;
+    selectAllChk.disabled = supplierPaymentsBulkUpdating || visIds.length === 0;
+  }
+}
+
+window.toggleSupplierRowSelection = function (opId, checked) {
+  const cleanId = String(opId || "").trim();
+  if (!cleanId) return;
+  const selectedSet = getSelectedSupplierOpIdsSet();
+  if (checked) {
+    selectedSet.add(cleanId);
+  } else {
+    selectedSet.delete(cleanId);
+  }
+  setSelectedSupplierOpIds(selectedSet);
+  syncSupplierBulkActionBar(STATE.supplierPayments.lastVisibleRowIds || []);
+};
+
+window.toggleSelectAllVisibleSupplierRows = function (checked) {
+  const visIds = Array.isArray(STATE.supplierPayments.lastVisibleRowIds)
+    ? STATE.supplierPayments.lastVisibleRowIds.map((id) => String(id))
+    : [];
+  const selectedSet = getSelectedSupplierOpIdsSet();
+  if (checked) {
+    visIds.forEach((id) => selectedSet.add(id));
+  } else {
+    visIds.forEach((id) => selectedSet.delete(id));
+  }
+  setSelectedSupplierOpIds(selectedSet);
+  renderSupplierPaymentsView("");
+};
+
+async function applyBulkMarkCreditToSelected() {
+  if (supplierPaymentsBulkUpdating) return;
+  const selectedIds = [...getSelectedSupplierOpIdsSet()].filter((id) => !id.startsWith("temp_"));
+  if (!selectedIds.length) {
+    showToast("Select at least one operation first.");
+    return;
+  }
+
+  supplierPaymentsBulkUpdating = true;
+  syncSupplierBulkActionBar(STATE.supplierPayments.lastVisibleRowIds || []);
+
+  let successCount = 0;
+  let failCount = 0;
+  const batchSize = 5;
+
+  try {
+    showToast(`Updating ${selectedIds.length} operation(s) to Credit...`);
+
+    for (let i = 0; i < selectedIds.length; i += batchSize) {
+      const batch = selectedIds.slice(i, i + batchSize);
+      const results = await Promise.all(
+        batch.map(async (opId) => {
+          try {
+            await ZOHO.CRM.API.updateRecord({
+              Entity: "Bills",
+              APIData: {
+                id: opId,
+                Payment_Status: "Credit"
+              },
+              Trigger: ["workflow"]
+            });
+            return { opId, ok: true };
+          } catch (err) {
+            console.warn(`Failed setting Payment_Status=Credit for ${opId}:`, err);
+            return { opId, ok: false };
+          }
+        })
+      );
+
+      results.forEach(({ opId, ok }) => {
+        if (!ok) {
+          failCount++;
+          return;
+        }
+        successCount++;
+
+        if (Array.isArray(STATE.supplierPayments?.opsRecords)) {
+          STATE.supplierPayments.opsRecords = STATE.supplierPayments.opsRecords.map((item) =>
+            String(item.id) === String(opId) ? { ...item, Payment_Status: "Credit" } : item
+          );
+        }
+        if (STATE.opFullRecord[opId]) {
+          STATE.opFullRecord[opId] = { ...STATE.opFullRecord[opId], Payment_Status: "Credit" };
+        }
+        Object.keys(STATE.operationsByDeal || {}).forEach((dId) => {
+          if (Array.isArray(STATE.operationsByDeal[dId])) {
+            STATE.operationsByDeal[dId] = STATE.operationsByDeal[dId].map((item) =>
+              String(item.id) === String(opId) ? { ...item, Payment_Status: "Credit" } : item
+            );
+          }
+        });
+      });
+
+      if (i + batchSize < selectedIds.length) {
+        await sleepMs(250);
+      }
+    }
+
+    const remainingSelected = getSelectedSupplierOpIdsSet();
+    selectedIds.forEach((id) => {
+      if (STATE.opFullRecord[id]?.Payment_Status === "Credit") {
+        remainingSelected.delete(String(id));
+      }
+    });
+    setSelectedSupplierOpIds(remainingSelected);
+
+    renderSupplierPaymentsView("");
+
+    if (failCount === 0) {
+      showToast(`Marked ${successCount} operation(s) as Credit.`);
+    } else {
+      showToast(`Updated ${successCount} to Credit, ${failCount} failed.`, 5000);
+    }
+  } finally {
+    supplierPaymentsBulkUpdating = false;
+    syncSupplierBulkActionBar(STATE.supplierPayments.lastVisibleRowIds || []);
+  }
+}
 
 function addDaysToIso(isoStr, days) {
   const dt = parseDateSafe(isoStr) || new Date();
@@ -1639,6 +1798,7 @@ async function fetchIndependentSupplierOperations(forceRefresh = false) {
   sp.loading = true;
   if (forceRefresh || sp.loadedRangeKey !== rangeSignature) {
     sp.opsRecords = [];
+    sp.selectedIds = [];
     sp.loaded = false;
   }
 
@@ -1748,7 +1908,8 @@ function collectSupplierPaymentRows() {
     const supName = (fullOp.Supplier_Vendor_Name?.name || op.Supplier_Vendor_Name?.name || "No Supplier").trim();
     const { dealId, deal, bookingNumber, clientName, brand } = resolveDealInfoForSupplierRow(fullOp);
     const primaryDate = getOperationPrimaryDate(fullOp) || parseDateSafe(fullOp.Expected_Payment_Date) || parseDateSafe(deal?.Trip_Start_Date);
-    const isPaid = fullOp.Payment_Status === "Paid";
+    const payStatusRaw = String(fullOp.Payment_Status || "Awaiting Payment").trim();
+    const isPaid = payStatusRaw === "Paid";
     const isConfirmed = isOperationConfirmed(fullOp);
     const serviceNames = getSupplierServiceNames(fullOp);
 
@@ -1759,6 +1920,7 @@ function collectSupplierPaymentRows() {
       supplierName: supName,
       primaryDate,
       dateIso: primaryDate ? toIsoDateInput(primaryDate) : "",
+      payStatusRaw,
       isPaid,
       isConfirmed,
       brand,
@@ -1780,6 +1942,26 @@ function collectSupplierPaymentRows() {
   });
 
   return rows;
+}
+
+function matchesSupplierPaymentStatusFilter(row, activePayStatus) {
+  const statusVal = String(row?.payStatusRaw || "Awaiting Payment").trim();
+  if (!activePayStatus || activePayStatus === "ALL") return true;
+  if (activePayStatus === "UNPAID") return statusVal !== "Paid";
+  if (activePayStatus === "PENDING") return statusVal === "Awaiting Payment" || statusVal === "Programmed Payment";
+  if (activePayStatus === "PAID") return statusVal === "Paid";
+  if (activePayStatus === "DEPOSIT") return statusVal === "Under Deposit";
+  if (activePayStatus === "CREDIT") return statusVal === "Credit";
+  return true;
+}
+
+function getSupplierPaymentBadgeClass(payStatusRaw) {
+  const statusVal = String(payStatusRaw || "Awaiting Payment").trim();
+  if (statusVal === "Paid") return "badge-ok";
+  if (statusVal === "Programmed Payment") return "badge-info";
+  if (statusVal === "Credit") return "badge-info";
+  if (statusVal === "Under Deposit") return "badge-warn";
+  return "badge-warn";
 }
 
 function populateSupplierFilterDropdown(rows) {
@@ -1840,8 +2022,7 @@ function renderSupplierPaymentsView(progressLabel = "") {
 
   const rowsForSupplierList = allRows.filter((r) => {
     if (!matchesSupplierPaymentsDate(r)) return false;
-    if (activePayStatus === "UNPAID" && r.isPaid) return false;
-    if (activePayStatus === "PAID" && !r.isPaid) return false;
+    if (!matchesSupplierPaymentStatusFilter(r, activePayStatus)) return false;
     if (activeConfStatus === "CONFIRMED" && !r.isConfirmed) return false;
     if (activeConfStatus === "UNCONFIRMED" && r.isConfirmed) return false;
     if (activeBrand !== "ALL" && !matchesBrandFilter(r.brand, activeBrand)) return false;
@@ -1861,21 +2042,38 @@ function renderSupplierPaymentsView(progressLabel = "") {
   });
 
   if (countEl) countEl.textContent = String(filtered.length);
+  STATE.supplierPayments.lastVisibleRowIds = filtered
+    .map((r) => String(r.op?.id || ""))
+    .filter((id) => Boolean(id) && !id.startsWith("temp_"));
 
   const progressBanner = progressLabel
     ? `<div style="padding:6px 12px; background:#eff6ff; color:#1e40af; font-size:11.5px; border-bottom:1px solid #dbeafe;">⏳ Loading supplier operations: <strong>${escapeHtml(progressLabel)}</strong></div>`
     : "";
 
   if (!filtered.length) {
+    syncSupplierBulkActionBar(STATE.supplierPayments.lastVisibleRowIds);
     container.innerHTML = `${progressBanner}<div class="empty-state">No supplier operations match these filters. Try adjusting date range, confirmation status, brand, supplier, payment status, or click Refresh Operations.</div>`;
     return;
   }
+
+  const selectedSet = getSelectedSupplierOpIdsSet();
+  const visibleSelectableIds = STATE.supplierPayments.lastVisibleRowIds;
+  const allVisibleSelected = visibleSelectableIds.length > 0 && visibleSelectableIds.every((id) => selectedSet.has(id));
 
   container.innerHTML = `
     ${progressBanner}
     <table>
       <thead>
         <tr>
+          <th style="width:34px; text-align:center;">
+            <input
+              type="checkbox"
+              id="spSelectAllVisible"
+              title="Select all visible rows"
+              ${allVisibleSelected ? "checked" : ""}
+              onchange="toggleSelectAllVisibleSupplierRows(this.checked)"
+            />
+          </th>
           <th>Service Date / BO</th>
           <th>Supplier</th>
           <th>Service</th>
@@ -1888,13 +2086,19 @@ function renderSupplierPaymentsView(progressLabel = "") {
       </thead>
       <tbody>
         ${filtered.map((r) => {
-          const payStatusCls = r.isPaid
-            ? "badge-ok"
-            : (r.op.Payment_Status === "Programmed Payment" ? "badge-info" : "badge-warn");
+          const opIdStr = String(r.op?.id || "");
+          const isSelectable = Boolean(opIdStr) && !opIdStr.startsWith("temp_");
+          const isChecked = isSelectable && selectedSet.has(opIdStr);
+          const payStatusCls = getSupplierPaymentBadgeClass(r.payStatusRaw);
           const hasTripId = Boolean(r.bookingNumber && r.bookingNumber !== "N/A");
 
           return `
             <tr>
+              <td style="text-align:center;">
+                ${isSelectable
+                  ? `<input type="checkbox" class="sp-row-chk" ${isChecked ? "checked" : ""} onchange="toggleSupplierRowSelection('${escapeJsAttr(opIdStr)}', this.checked)" title="Select operation for bulk Credit" />`
+                  : `<span class="subtitle">-</span>`}
+              </td>
               <td>${getOperationDateColumnHtml(r.op, r.deal)}</td>
               <td><strong>${escapeHtml(r.supplierName)}</strong></td>
               <td>${getSupplierServiceCellHtml(r.op)}</td>
@@ -1907,7 +2111,7 @@ function renderSupplierPaymentsView(progressLabel = "") {
               </td>
               <td>${getSupplierConfirmationBadgeHtml(r.op)}</td>
               <td>
-                <span class="badge ${payStatusCls}">${escapeHtml(r.op.Payment_Status || "Awaiting Payment")}</span>
+                <span class="badge ${payStatusCls}">${escapeHtml(r.payStatusRaw || "Awaiting Payment")}</span>
                 ${r.op.Expected_Payment_Date ? `<div class="product-clean-sub">Due: ${escapeHtml(fmtDateDisplay(r.op.Expected_Payment_Date))}</div>` : ""}
               </td>
               <td class="mono"><strong>${escapeHtml(fmtMoney(r.amount, r.currency))}</strong></td>
@@ -1920,6 +2124,8 @@ function renderSupplierPaymentsView(progressLabel = "") {
       </tbody>
     </table>
   `;
+
+  syncSupplierBulkActionBar(STATE.supplierPayments.lastVisibleRowIds);
 }
 
 function bindSupplierPaymentsEvents() {
@@ -1934,6 +2140,9 @@ function bindSupplierPaymentsEvents() {
   }
   if (!STATE.supplierPayments.brand) {
     STATE.supplierPayments.brand = "ALL";
+  }
+  if (!Array.isArray(STATE.supplierPayments.selectedIds)) {
+    STATE.supplierPayments.selectedIds = [];
   }
 
   const syncCustomRangeVisibility = () => {
@@ -2006,6 +2215,15 @@ function bindSupplierPaymentsEvents() {
     renderSupplierPaymentsView();
   });
 
+  $("btnSpBulkMarkCredit")?.addEventListener("click", async () => {
+    await applyBulkMarkCreditToSelected();
+  });
+
+  $("btnSpBulkClearSelection")?.addEventListener("click", () => {
+    setSelectedSupplierOpIds(new Set());
+    renderSupplierPaymentsView("");
+  });
+
   $("btnSpResetFilters")?.addEventListener("click", async () => {
     const prevOps = STATE.supplierPayments.opsRecords || [];
     const prevDeals = STATE.supplierPayments.dealsById || {};
@@ -2015,6 +2233,7 @@ function bindSupplierPaymentsEvents() {
     STATE.supplierPayments = {
       opsRecords: prevOps,
       dealsById: prevDeals,
+      selectedIds: [],
       loaded: prevLoaded,
       loading: false,
       loadedRangeKey: prevRangeKey,
