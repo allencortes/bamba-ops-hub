@@ -75,6 +75,7 @@ const STATE = {
   supplierPayments: {
     opsRecords: [],
     dealsById: {},
+    selectedIds: [],
     loaded: false,
     loading: false,
     loadedRangeKey: "",
