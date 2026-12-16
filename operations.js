@@ -927,6 +927,24 @@ function resolveDealForOperation(dealId, op) {
   return null;
 }
 
+function syncOpenOpInCrmLink(opId) {
+  const linkEl = $("btnOpenOpInCrm");
+  if (!linkEl) return;
+  const crmUrl = typeof buildZohoCrmOperationUrl === "function"
+    ? buildZohoCrmOperationUrl(opId)
+    : "";
+  if (crmUrl) {
+    linkEl.href = crmUrl;
+    linkEl.classList.remove("hidden");
+    linkEl.removeAttribute("aria-disabled");
+    linkEl.style.opacity = "";
+    linkEl.style.pointerEvents = "";
+  } else {
+    linkEl.href = "#";
+    linkEl.classList.add("hidden");
+  }
+}
+
 window.openPayModal = async function (dealId, opId) {
   let baseOp = null;
   if (dealId && Array.isArray(STATE.operationsByDeal[dealId])) {
@@ -948,6 +966,7 @@ window.openPayModal = async function (dealId, opId) {
   if (wrap) {
     wrap.innerHTML = `<div class="empty-state" style="padding:12px;">Syncing latest operation &amp; pricing from CRM...</div>`;
   }
+  syncOpenOpInCrmLink(opId);
   toggleModal("payModal", true);
 
   if (!String(opId).startsWith("temp_")) {
@@ -971,6 +990,7 @@ window.openPayModal = async function (dealId, opId) {
 
   const op = STATE.opFullRecord[opId] || baseOp;
   STATE.editingOpRecord = op;
+  syncOpenOpInCrmLink(op.id || opId);
 
   const effectiveDealId = resolvedDealId || op.Booking_Name?.id || "";
   if (effectiveDealId && !deal && typeof ZOHO?.CRM?.API?.getRecord === "function") {
