@@ -181,10 +181,13 @@
           <input type="date" id="spFromDate" title="From Date" />
           <input type="date" id="spToDate" title="To Date" />
 
-          <select id="spPayStatus" title="Paid / Unpaid Status">
+          <select id="spPayStatus" title="Payment Status">
             <option value="ALL" selected>All Payment Statuses</option>
-            <option value="UNPAID">Unpaid / Pending</option>
+            <option value="UNPAID">Unpaid</option>
+            <option value="PENDING">Pending</option>
             <option value="PAID">Paid</option>
+            <option value="DEPOSIT">Deposit</option>
+            <option value="CREDIT">Credit</option>
           </select>
 
           <select id="spConfStatus" title="Supplier Confirmation Status">
@@ -210,6 +213,17 @@
           </div>
 
           <button type="button" class="btn btn-secondary btn-sm" id="btnSpResetFilters">Reset</button>
+        </div>
+      </div>
+
+      <div id="spBulkActionBar" class="filter-section-box hidden" style="margin-bottom:12px; padding:10px 14px; display:flex; justify-content:space-between; align-items:center; gap:10px; flex-wrap:wrap; background:#fdf4ff; border-color:#f0abfc;">
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <strong id="spBulkSelectedCount" style="color:#86198f; font-size:13px;">0 selected</strong>
+          <span class="subtitle">Bulk status action only sets selected operations to <strong>Credit</strong></span>
+        </div>
+        <div style="display:flex; align-items:center; gap:8px; flex-wrap:wrap;">
+          <button type="button" class="btn btn-primary btn-sm" id="btnSpBulkMarkCredit">Mark Selected as Credit</button>
+          <button type="button" class="btn btn-secondary btn-sm" id="btnSpBulkClearSelection">Clear Selection</button>
         </div>
       </div>
 
