@@ -850,7 +850,47 @@ async function hydrateOperationsSubforms(opsList) {
   );
 }
 
+function normalizeComparableText(val) {
+  return String(val || "")
+    .trim()
+    .toLowerCase()
+    .normalize("NFD")
+    .replace(/[\u0300-\u036f]/g, "")
+    .replace(/\s+/g, " ");
+}
+
+function sortPassengersWithLeadFirst(paxList, dealRecord = null) {
+  if (!Array.isArray(paxList) || paxList.length <= 1) return Array.isArray(paxList) ? [...paxList] : [];
+
+  const leadId = String(dealRecord?.Contact_Name?.id || "").trim();
+  const leadNameNorm = normalizeComparableText(dealRecord?.Contact_Name?.name || "");
+
+  const isLeadPassenger = (p) => {
+    if (!p || typeof p !== "object") return false;
+    if (leadId) {
+      const pContactId = String(p.Contact_Name?.id || p.Contact?.id || "").trim();
+      if (pContactId && pContactId === leadId) return true;
+    }
+    if (leadNameNorm) {
+      const pNameNorm = normalizeComparableText(p.Name || p.Full_Name || "");
+      if (pNameNorm && pNameNorm === leadNameNorm) return true;
+    }
+    return false;
+  };
+
+  const leads = [];
+  const others = [];
+  paxList.forEach((p) => {
+    if (isLeadPassenger(p)) leads.push(p);
+    else others.push(p);
+  });
+
+  return [...leads, ...others];
+}
+
 async function fetchPassengersForDeal(dealId) {
+  const deal = STATE.dealFullRecord[dealId] || STATE.bookings.find((b) => b.id === dealId) || null;
+
   try {
     const relRes = await ZOHO.CRM.API.getRelatedRecords({
       Entity: "Deals",
@@ -858,7 +898,7 @@ async function fetchPassengersForDeal(dealId) {
       RelatedList: "Passengers"
     });
     if (relRes && Array.isArray(relRes.data) && relRes.data.length > 0) {
-      STATE.passengersByDeal[dealId] = relRes.data;
+      STATE.passengersByDeal[dealId] = sortPassengersWithLeadFirst(relRes.data, deal);
       return;
     }
   } catch (e) {
@@ -871,7 +911,8 @@ async function fetchPassengersForDeal(dealId) {
       Type: "criteria",
       Query: `(Bookings:equals:${dealId})`
     });
-    STATE.passengersByDeal[dealId] = (searchRes && searchRes.data) ? searchRes.data : [];
+    const list = (searchRes && searchRes.data) ? searchRes.data : [];
+    STATE.passengersByDeal[dealId] = sortPassengersWithLeadFirst(list, deal);
   } catch (err) {
     console.warn("No passengers found in Passengers module:", err);
     STATE.passengersByDeal[dealId] = [];
@@ -1334,10 +1375,69 @@ async function uploadPassengerManifestAttachment() {
   }
 }
 
+function writeClipboardText(text) {
+  const cleanText = String(text ?? "");
+  if (navigator.clipboard && typeof navigator.clipboard.writeText === "function") {
+    navigator.clipboard.writeText(cleanText).catch(() => {
+      const ta = document.createElement("textarea");
+      ta.value = cleanText;
+      ta.style.position = "fixed";
+      ta.style.opacity = "0";
+      document.body.appendChild(ta);
+      ta.select();
+      document.execCommand("copy");
+      ta.remove();
+    });
+  } else {
+    const ta = document.createElement("textarea");
+    ta.value = cleanText;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    document.execCommand("copy");
+    ta.remove();
+  }
+}
+
+window.copyAllNames = function (e, dealId) {
+  if (e) e.stopPropagation();
+  const full = STATE.dealFullRecord[dealId] || STATE.bookings.find((item) => item.id === dealId) || null;
+  const paxList = sortPassengersWithLeadFirst(STATE.passengersByDeal[dealId] || [], full);
+  const names = paxList
+    .map((p) => String(p.Name || p.Full_Name || "").trim())
+    .filter(Boolean);
+
+  if (!names.length) {
+    showToast("No passenger names to copy.");
+    return;
+  }
+
+  writeClipboardText(names.join("\n"));
+  showToast(`Copied ${names.length} passenger name(s)!`);
+};
+
+window.copyAllEmails = function (e, dealId) {
+  if (e) e.stopPropagation();
+  const full = STATE.dealFullRecord[dealId] || STATE.bookings.find((item) => item.id === dealId) || null;
+  const paxList = sortPassengersWithLeadFirst(STATE.passengersByDeal[dealId] || [], full);
+  const emails = paxList
+    .map((p) => String(p.Email || "").trim())
+    .filter(Boolean);
+
+  if (!emails.length) {
+    showToast("No passenger emails to copy.");
+    return;
+  }
+
+  writeClipboardText(emails.join("\n"));
+  showToast(`Copied ${emails.length} passenger email(s)!`);
+};
+
 window.copyAllManifest = function (e, dealId) {
   if (e) e.stopPropagation();
-  const paxList = STATE.passengersByDeal[dealId] || [];
   const b = STATE.dealFullRecord[dealId] || STATE.bookings.find((item) => item.id === dealId);
+  const paxList = sortPassengersWithLeadFirst(STATE.passengersByDeal[dealId] || [], b);
   if (!paxList.length) {
     showToast("No passengers to copy.");
     return;
@@ -1362,7 +1462,7 @@ window.copyAllManifest = function (e, dealId) {
   });
 
   const header = `Booking #${b?.Booking_Number || ""} — ${b?.Deal_Name || ""} (${paxList.length} PAX)\n`;
-  navigator.clipboard.writeText(header + lines.join("\n"));
+  writeClipboardText(header + lines.join("\n"));
   showToast(`Copied manifest for ${paxList.length} passenger(s)!`);
 };
 
@@ -1940,7 +2040,9 @@ window.addBookingNote = async function (dealId) {
 function renderExpandedBookingBody(b) {
   const full = STATE.dealFullRecord[b.id] || b;
   const ops = STATE.operationsByDeal[b.id];
-  const pax = STATE.passengersByDeal[b.id];
+  const pax = Array.isArray(STATE.passengersByDeal[b.id])
+    ? sortPassengersWithLeadFirst(STATE.passengersByDeal[b.id], full)
+    : STATE.passengersByDeal[b.id];
   const notes = STATE.notesByDeal[b.id];
   const checklistItems = STATE.checklistByDeal[b.id]?.items || [];
   const pendingPlanItems = checklistItems.filter((it) => !it.done);
@@ -2218,7 +2320,11 @@ function renderExpandedBookingBody(b) {
         <div style="display:flex; gap:8px; align-items:center; flex-wrap:wrap;">
           <button type="button" class="btn btn-secondary btn-sm" onclick="toggleAddPassengerForm(event, '${b.id}', true)">+ Add Passenger</button>
           <button type="button" class="btn btn-secondary btn-sm" onclick="openImportPassengersModal(event, '${b.id}')">📋 Paste List / 📎 Attach</button>
-          ${Array.isArray(pax) && pax.length ? `<button type="button" class="btn btn-secondary btn-sm" onclick="copyAllManifest(event, '${b.id}')">Copy All Manifest</button>` : ""}
+          ${Array.isArray(pax) && pax.length ? `
+            <button type="button" class="btn btn-secondary btn-sm" onclick="copyAllNames(event, '${b.id}')">Copy All Names</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="copyAllEmails(event, '${b.id}')">Copy All Emails</button>
+            <button type="button" class="btn btn-secondary btn-sm" onclick="copyAllManifest(event, '${b.id}')">Copy All Manifest</button>
+          ` : ""}
           <span>${drawers.passengers ? "▲" : "▼"}</span>
         </div>
       </div>
