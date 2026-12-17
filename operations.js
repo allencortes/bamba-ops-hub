@@ -437,7 +437,7 @@ function computeOperationsProgress(opsList, dealId) {
       op.Bill_Status === "Trip Ended";
     if (isConfirmed) confirmedServices += count;
 
-    if (op.Payment_Status === "Paid") paidServices += count;
+    if (op.Payment_Status === "Paid" || op.Payment_Status === "Credit") paidServices += count;
   });
 
   const totalServices = bookedServices + pendingPlanCount;
