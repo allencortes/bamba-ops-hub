@@ -1948,7 +1948,8 @@ function matchesSupplierPaymentStatusFilter(row, activePayStatus) {
   const statusVal = String(row?.payStatusRaw || "Awaiting Payment").trim();
   if (!activePayStatus || activePayStatus === "ALL") return true;
   if (activePayStatus === "UNPAID") return statusVal !== "Paid";
-  if (activePayStatus === "PENDING") return statusVal === "Awaiting Payment" || statusVal === "Programmed Payment";
+  if (activePayStatus === "PENDING") return statusVal === "Awaiting Payment";
+  if (activePayStatus === "PROGRAMMED") return statusVal === "Programmed Payment";
   if (activePayStatus === "PAID") return statusVal === "Paid";
   if (activePayStatus === "DEPOSIT") return statusVal === "Under Deposit";
   if (activePayStatus === "CREDIT") return statusVal === "Credit";
