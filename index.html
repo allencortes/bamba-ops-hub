@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Bamba Travel — OPS Hub</title>
   <script src="https://live.zwidgets.com/js-sdk/1.2/ZohoEmbededAppSDK.min.js"></script>
-  <link rel="stylesheet" href="styles.css?v=2.4.5" />
+  <link rel="stylesheet" href="styles.css?v=2.4.9" />
 </head>
 <body>
   <header class="topbar">
@@ -13,7 +13,7 @@
       <nav class="tabs" id="mainTabs">
         <button class="tab-btn active" data-tab="operations">Operations</button>
         <button class="tab-btn" data-tab="finance">Finance</button>
-        <button class="tab-btn" data-tab="groups">Groups</button>
+        <button class="tab-btn hidden" data-tab="groups">Groups</button>
         <button class="tab-btn hidden" id="tabBtnSupplierPayments" data-tab="supplier-payments">Supplier Payments</button>
       </nav>
     </div>
@@ -64,7 +64,6 @@
   </header>
 
   <main class="container">
-    <!-- TAB 1: BOOKINGS ACCORDION -->
     <div id="tab-operations" class="tab-view active">
       <div class="section-header">
         <div>
@@ -78,7 +77,6 @@
       </div>
     </div>
 
-    <!-- TAB 2: FINANCIALS & MARGINS -->
     <div id="tab-finance" class="tab-view hidden">
       <div class="section-header">
         <div>
@@ -89,7 +87,6 @@
       <div class="table-wrapper" id="financeContainer"></div>
     </div>
 
-    <!-- TAB 3: GROUP DEPARTURES -->
     <div id="tab-groups" class="tab-view hidden">
       <div class="section-header">
         <div>
@@ -111,7 +108,6 @@
         </div>
       </div>
 
-      <!-- Group KPIs -->
       <div class="grp-kpi-grid">
         <div class="grp-kpi-card">
           <span class="meta-label">Active Group Departures</span>
@@ -135,7 +131,6 @@
         </div>
       </div>
 
-      <!-- Group Departures Table -->
       <div class="table-wrapper">
         <table>
           <thead>
@@ -157,7 +152,6 @@
       </div>
     </div>
 
-    <!-- TAB 4: SUPPLIER PAYMENTS -->
     <div id="tab-supplier-payments" class="tab-view hidden">
       <div class="section-header">
         <div>
@@ -234,7 +228,6 @@
     </div>
   </main>
 
-  <!-- MODAL: ADDITIONAL FILTERS (DURATION, 100% VISIBILITY & FUTURE CATEGORIES) -->
   <div id="moreFiltersModal" class="modal hidden">
     <div class="modal-card">
       <div class="modal-header">
@@ -289,7 +282,6 @@
     </div>
   </div>
 
-  <!-- MODAL: LOAD SERVICES / MASTER TRIP PLAN -->
   <div id="loadServicesModal" class="modal hidden">
     <div class="modal-card modal-wide">
       <div class="modal-header">
@@ -359,7 +351,6 @@
     </div>
   </div>
 
-  <!-- MODAL: PASTE / IMPORT PASSENGER LIST -->
   <div id="importPassengersModal" class="modal hidden">
     <div class="modal-card modal-wide">
       <div class="modal-header">
@@ -422,7 +413,6 @@
     </div>
   </div>
 
-  <!-- MODAL: CREATE OPERATIONS (GROUPED BY SUPPLIER & CURRENCY) -->
   <div id="bulkModal" class="modal hidden">
     <div class="modal-card modal-wide">
       <div class="modal-header">
@@ -467,7 +457,85 @@
     </div>
   </div>
 
-  <!-- MODAL: MANAGE / PAY SINGLE OPERATION + SERVICE SCHEDULES + CONFIRMATIONS -->
+  <div id="quickCreateTripModal" class="modal hidden" style="z-index:130;">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h3>Quick Create: Trip</h3>
+          <span class="subtitle">Creates a new Service (Product) in Zoho CRM and associates it to the row</span>
+        </div>
+        <button class="btn-icon" id="closeQuickCreateTripModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>Trip Name *</label>
+          <input type="text" id="qcTripName" placeholder="e.g. Melchor to Flores via Tikal" />
+        </div>
+        <div class="form-group">
+          <label>Country</label>
+          <select id="qcTripCountry">
+            <option value="">-None-</option>
+            <option value="Argentina">Argentina</option>
+            <option value="Belize">Belize</option>
+            <option value="Bolivia">Bolivia</option>
+            <option value="Brazil">Brazil</option>
+            <option value="Canada">Canada</option>
+            <option value="Chile">Chile</option>
+            <option value="Colombia">Colombia</option>
+            <option value="Costa Rica">Costa Rica</option>
+            <option value="Ecuador">Ecuador</option>
+            <option value="El Salvador">El Salvador</option>
+            <option value="Guatemala">Guatemala</option>
+            <option value="Honduras">Honduras</option>
+            <option value="Mexico">Mexico</option>
+            <option value="Nicaragua">Nicaragua</option>
+            <option value="Panama">Panama</option>
+            <option value="Peru">Peru</option>
+            <option value="United States">United States</option>
+            <option value="Uruguay">Uruguay</option>
+          </select>
+        </div>
+        <div class="form-group">
+          <label>Supplier Name</label>
+          <div style="display:flex; gap:6px; align-items:center;">
+            <select id="qcTripSupplier" style="flex:1;"></select>
+            <button type="button" class="btn btn-secondary btn-sm" id="btnQcTripNewSupplier" title="Quick Create Supplier">+</button>
+          </div>
+        </div>
+        <div class="form-group">
+          <label>Unit Price</label>
+          <input type="number" step="0.01" min="0" id="qcTripUnitPrice" placeholder="0.00" />
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="cancelQuickCreateTrip">Cancel</button>
+        <button type="button" class="btn btn-primary" id="submitQuickCreateTrip">Save and Associate</button>
+      </div>
+    </div>
+  </div>
+
+  <div id="quickCreateSupplierModal" class="modal hidden" style="z-index:140;">
+    <div class="modal-card">
+      <div class="modal-header">
+        <div>
+          <h3>Quick Create: Supplier</h3>
+          <span class="subtitle">Creates a new Supplier (Vendor) with Temp Main Contact automatically</span>
+        </div>
+        <button class="btn-icon" id="closeQuickCreateSupplierModal">✕</button>
+      </div>
+      <div class="modal-body">
+        <div class="form-group">
+          <label>Supplier Name *</label>
+          <input type="text" id="qcSupplierName" placeholder="e.g. taquito inc" />
+        </div>
+      </div>
+      <div class="modal-footer">
+        <button type="button" class="btn btn-secondary" id="cancelQuickCreateSupplier">Cancel</button>
+        <button type="button" class="btn btn-primary" id="submitQuickCreateSupplier">Save and Associate</button>
+      </div>
+    </div>
+  </div>
+
   <div id="payModal" class="modal hidden">
     <div class="modal-card modal-wide">
       <div class="modal-header">
@@ -581,7 +649,6 @@
     </div>
   </div>
 
-  <!-- MODAL: GROUP DEPARTURE DETAIL -->
   <div id="groupDetailModal" class="modal hidden" onclick="if(event.target===this) toggleModal('groupDetailModal', false)">
     <div class="modal-card modal-wide">
       <div class="modal-header">
@@ -605,9 +672,9 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="core.js?v=2.4.8"></script>
-  <script src="bookings.js?v=2.4.8"></script>
-  <script src="operations.js?v=2.4.8"></script>
-  <script src="groups.js?v=2.4.8"></script>
+  <script src="core.js?v=2.4.9"></script>
+  <script src="bookings.js?v=2.4.9"></script>
+  <script src="operations.js?v=2.4.9"></script>
+  <script src="groups.js?v=2.4.9"></script>
 </body>
 </html>
