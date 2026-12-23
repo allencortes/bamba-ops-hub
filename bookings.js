@@ -1,4 +1,4 @@
-// OPS Hub v2.4.4 — bookings.js: Deals Loading, Filtering (Duration & 100% Visibility), Accordion Rendering, Passengers, Notes, Checklist & Finance
+// OPS Hub v2.4.9 — bookings.js: Deals Loading, Filtering (Duration & 100% Visibility), Accordion Rendering, Passengers, Notes, Checklist & Finance
 function buildDealsCriteria(stage, sinceDate, toDate) {
   const parts = [`(Stage:equals:${stage})`];
 
@@ -24,7 +24,6 @@ function buildDealsCriteria(stage, sinceDate, toDate) {
   return `(${parts.join("and")})`;
 }
 
-// --- BULK BILLS FETCH BY BOOKING_NUMBER CHUNKS ---
 async function fetchBulkOperationsForProgress(generationId, isManualTrigger = false) {
   const targetBookings = STATE.filteredBookings.length ? STATE.filteredBookings : STATE.bookings;
   if (!targetBookings.length) {
@@ -443,7 +442,6 @@ window.updateBookingOpsStage = async function (e, dealId, newStage) {
   }
 };
 
-// --- GROUP HOTEL ALLOCATION DROPDOWN, DEADLINE & PROGRESS HELPERS ---
 function computeGroupHotelTrackingSummary(dealId) {
   const checklistItems = STATE.checklistByDeal[dealId]?.items || [];
   const hotelItems = checklistItems.filter((it) => isHotelService(it.service, it.checkOutDate));
@@ -901,9 +899,7 @@ async function fetchPassengersForDeal(dealId) {
       STATE.passengersByDeal[dealId] = sortPassengersWithLeadFirst(relRes.data, deal);
       return;
     }
-  } catch (e) {
-    // Fallback to direct Passengers search
-  }
+  } catch (e) {}
 
   try {
     const searchRes = await ZOHO.CRM.API.searchRecord({
@@ -985,7 +981,6 @@ window.assignBookingOwner = async function (dealId, newOwnerId) {
   }
 };
 
-// --- SUBHEADER QUICK EDIT (Pick-up, Accommodation, Flights) ---
 window.toggleEditSubheader = function (e, dealId, enable) {
   if (e) e.stopPropagation();
   STATE.editingDealId = enable ? dealId : null;
@@ -1031,7 +1026,6 @@ window.saveSubheaderDetails = async function (e, dealId) {
   }
 };
 
-// --- PASSENGERS & PASSPORTS (Verified Module: Passengers | Passport_No | Mobile | Bookings) ---
 window.toggleAddPassengerForm = function (e, dealId, show) {
   if (e) e.stopPropagation();
   if (!STATE.openSubDrawers[dealId]) {
@@ -1171,7 +1165,6 @@ window.savePassengerRowEdit = async function (e, dealId, passengerId, rowIndex) 
   }
 };
 
-// --- IMPORT / PASTE PASSENGERS MODAL & MANIFEST ATTACHMENT ---
 window.openImportPassengersModal = function (e, dealId) {
   if (e) e.stopPropagation();
   const b = STATE.dealFullRecord[dealId] || STATE.bookings.find((item) => item.id === dealId);
@@ -1366,7 +1359,8 @@ async function uploadPassengerManifestAttachment() {
     showToast(`Attached "${file.name}" to Booking!`);
   } catch (err) {
     console.error("Error uploading passenger manifest attachment:", err);
-    showToast("Could not upload attachment. Try opening Booking in CRM.");
+    const reason = err?.data?.[0]?.message || err?.message || "Try opening Booking in CRM.";
+    showToast(`Could not upload attachment: ${reason}`, 6500);
   } finally {
     if (btn) {
       btn.disabled = false;
@@ -1466,7 +1460,6 @@ window.copyAllManifest = function (e, dealId) {
   showToast(`Copied manifest for ${paxList.length} passenger(s)!`);
 };
 
-// --- LOAD SERVICES MODAL & UNIFIED PLAN SELECTION (WITH HOTEL CHECK-OUT, SUPPLIER & EST. COST) ---
 function downloadServicesCsvTemplate() {
   const csvRows = [
     "Start Date,Service,Check-out Date,Supplier,Estimated Cost,Note",
@@ -1872,7 +1865,7 @@ function formatPendingFilesLabel(files) {
 window.onNoteFileSelected = function (dealId) {
   const fileInput = $(`note_file_${dealId}`);
   const labelEl = $(`note_file_label_${dealId}`);
-  const selectedFiles = Array.from(fileInput?.files || []).map((f) => normalizeUploadFilePayload(f)).filter(Boolean);
+  const selectedFiles = Array.from(fileInput?.files || []).filter(Boolean);
 
   if (selectedFiles.length > 0) {
     STATE.pendingNoteFilesByDeal[dealId] = selectedFiles;
@@ -1955,11 +1948,9 @@ window.addBookingNote = async function (dealId) {
   const labelEl = $(`note_file_label_${dealId}`);
   const content = input?.value.trim() || "";
 
-  const inputFiles = Array.from(fileInput?.files || []);
-  const cachedFiles = STATE.pendingNoteFilesByDeal[dealId] || [];
-  const files = (inputFiles.length > 0 ? inputFiles : cachedFiles)
-    .map((f) => normalizeUploadFilePayload(f))
-    .filter(Boolean);
+  const inputFiles = Array.from(fileInput?.files || []).filter(Boolean);
+  const cachedFiles = (STATE.pendingNoteFilesByDeal[dealId] || []).filter(Boolean);
+  const files = inputFiles.length > 0 ? inputFiles : cachedFiles;
 
   if (!content && files.length === 0) {
     showToast("Write a note or attach a file first.");
@@ -1970,7 +1961,7 @@ window.addBookingNote = async function (dealId) {
     showToast(files.length > 0 ? `Uploading ${files.length} file(s) & saving note...` : "Saving note to Zoho CRM...");
 
     const uploadedNames = [];
-    const failedNames = [];
+    const failedDetails = [];
 
     for (const file of files) {
       try {
@@ -1978,13 +1969,9 @@ window.addBookingNote = async function (dealId) {
         uploadedNames.push(file.name);
       } catch (fileErr) {
         console.warn(`Error uploading file "${file.name}":`, fileErr);
-        failedNames.push(file.name);
+        const reason = fileErr?.data?.[0]?.message || fileErr?.message || "CRM rejected file";
+        failedDetails.push(`${file.name} (${reason})`);
       }
-    }
-
-    if (files.length > 0 && uploadedNames.length === 0) {
-      showToast(`Could not upload file(s): ${failedNames.join(", ")}. Note was not saved.`);
-      return;
     }
 
     const attachmentSummaryLines = uploadedNames.length > 0
@@ -1993,7 +1980,9 @@ window.addBookingNote = async function (dealId) {
 
     const noteBody = content
       ? `${content}${attachmentSummaryLines}`
-      : `Attached ${uploadedNames.length} file(s) via OPS Hub.${attachmentSummaryLines}`;
+      : (uploadedNames.length > 0
+        ? `Attached ${uploadedNames.length} file(s) via OPS Hub.${attachmentSummaryLines}`
+        : `Attachment upload failed for: ${files.map((f) => f.name).join(", ")}`);
 
     const noteTitle = uploadedNames.length > 0
       ? (uploadedNames.length === 1
@@ -2024,8 +2013,10 @@ window.addBookingNote = async function (dealId) {
 
     renderBookingsAccordion();
 
-    if (failedNames.length > 0) {
-      showToast(`Note saved with ${uploadedNames.length} file(s), but failed: ${failedNames.join(", ")}`, 5000);
+    if (failedDetails.length > 0 && uploadedNames.length === 0) {
+      showToast(`Note saved, but upload failed: ${failedDetails.join("; ")}`, 6500);
+    } else if (failedDetails.length > 0) {
+      showToast(`Note saved with ${uploadedNames.length} file(s); failed: ${failedDetails.join("; ")}`, 6500);
     } else if (uploadedNames.length > 0) {
       showToast(`Note & ${uploadedNames.length} file(s) saved!`);
     } else {
@@ -2073,7 +2064,6 @@ function renderExpandedBookingBody(b) {
     (p) => Boolean((p.Dietary_Requirements && String(p.Dietary_Requirements).trim()) || (p.Medical_Conditions && String(p.Medical_Conditions).trim()))
   );
 
-  // 1. SUBHEADER HTML
   const subheaderGridHtml = isEditingDeal
     ? `
       <div class="subheader-grid" style="margin-top:10px; padding:10px; border-radius:6px; background:rgba(0,0,0,0.03);">
@@ -2163,7 +2153,6 @@ function renderExpandedBookingBody(b) {
     </div>
   `;
 
-  // 2. PASSENGERS ACCORDION HTML
   const addPassengerFormHtml = isAddingPax
     ? `
       <div style="padding:12px; border-bottom:1px solid var(--border, #e5e7eb); background:rgba(0,0,0,0.02);">
@@ -2332,7 +2321,6 @@ function renderExpandedBookingBody(b) {
     </div>
   `;
 
-  // 3. NOTES & ATTACHMENTS ACCORDION HTML
   let notesListHtml = "";
 
   if (hasDesc) {
@@ -2404,7 +2392,6 @@ function renderExpandedBookingBody(b) {
     </div>
   `;
 
-  // 4. UNIFIED TRIP PLAN + LINKED OPERATIONS TABLE (CHRONOLOGICALLY MERGED)
   const progress = computeOperationsProgress(ops, b.id);
   const hasAnyTableContent = (Array.isArray(ops) && ops.length > 0) || pendingPlanItems.length > 0;
   let opsHeaderSummary = `<span>📋 Trip Operations &amp; Planned Services (${Array.isArray(ops) ? ops.length : "..."})</span>`;
@@ -2691,4 +2678,4 @@ function renderFinanceOverview() {
 window.loadFinanceRowOps = async function (dealId) {
   await fetchOperationsForDeal(dealId);
   renderFinanceOverview();
-};
+}
