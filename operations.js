@@ -1,4 +1,4 @@
-// OPS Hub v2.4.6 — operations.js: Fast Supplier Payments Loading, Scheduled Future Payment Bill Creation, Full Reference & Existing Workflows
+// OPS Hub v2.4.9 — operations.js: Fast Supplier Payments Loading, Scheduled Future Payment Bill Creation, Quick Create Trip/Supplier, Validation & Existing Workflows
 
 function sleepMs(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
@@ -19,6 +19,21 @@ function restoreCachedCatalogs() {
     // ignore storage errors
   }
   return false;
+}
+
+function persistCatalogsCache() {
+  try {
+    localStorage.setItem(
+      CATALOG_CACHE_KEY,
+      JSON.stringify({
+        ts: Date.now(),
+        vendors: STATE.vendors,
+        products: STATE.products
+      })
+    );
+  } catch (storageErr) {
+    // ignore quota errors
+  }
 }
 
 async function fetchAllRecordsPaged(entityName, maxPages = 6, sortBy = "", sortOrder = "asc") {
@@ -85,19 +100,7 @@ async function ensureCatalogsLoaded() {
         .sort((a, b) => a.name.localeCompare(b.name));
 
       STATE.catalogsLoaded = true;
-
-      try {
-        localStorage.setItem(
-          CATALOG_CACHE_KEY,
-          JSON.stringify({
-            ts: Date.now(),
-            vendors: STATE.vendors,
-            products: STATE.products
-          })
-        );
-      } catch (storageErr) {
-        // ignore quota errors
-      }
+      persistCatalogsCache();
     } finally {
       STATE.catalogsLoadingPromise = null;
     }
@@ -120,7 +123,6 @@ function buildServiceNotesText(entries) {
     .join("\n");
 }
 
-// --- SERVICE LINES EXTRACTION & NORMALIZATION ---
 function getOperationServiceLines(op) {
   if (!op) return [];
   const hydrated = STATE.opFullRecord[op.id] || op;
@@ -357,7 +359,6 @@ function renderOperationServicesCell(dealId, op) {
   return `${itemsHtml}${metaBadgesHtml}${notesHtml}`;
 }
 
-// --- CHECKLIST AUTO-MATCH & PROGRESS CALCULATION ---
 function normalizeMatchText(str) {
   return String(str || "")
     .toLowerCase()
@@ -459,12 +460,261 @@ function computeOperationsProgress(opsList, dealId) {
   };
 }
 
-// --- BULK OPERATIONS CREATION MODAL (GROUPED BY SUPPLIER, CURRENCY & PAYMENT FLOW) ---
+function buildVendorOptionsHtml(selectedVendorId = "") {
+  return [
+    `<option value="">-- Select Supplier --</option>`,
+    ...STATE.vendors.map(
+      (v) => `<option value="${v.id}" data-currency="${escapeHtml(v.currency || "")}" ${v.id === selectedVendorId ? "selected" : ""}>${escapeHtml(v.name)}</option>`
+    )
+  ].join("");
+}
+
+function buildProductOptionsHtml(selectedProductId = "") {
+  return [
+    `<option value="">-- Select Product --</option>`,
+    ...STATE.products.map(
+      (p) =>
+        `<option value="${p.id}" data-price="${p.unitPrice}" data-currency="${escapeHtml(p.currency || "")}" data-vendor="${p.vendorId}" ${
+          p.id === selectedProductId ? "selected" : ""
+        }>${escapeHtml(p.name)}</option>`
+    )
+  ].join("");
+}
+
+function refreshBulkRowCatalogSelects(selectedProductId = "", selectedVendorId = "") {
+  const tr = STATE.quickCreateTargetRow;
+  if (!tr || !tr.isConnected) return;
+
+  const vendorSel = tr.querySelector(".b-vendor");
+  const prodSel = tr.querySelector(".b-product");
+  const currencySel = tr.querySelector(".b-currency");
+  const costInp = tr.querySelector(".b-cost");
+  const customInp = tr.querySelector(".b-custom-service");
+
+  if (vendorSel) {
+    const currentVendor = selectedVendorId || vendorSel.value || "";
+    vendorSel.innerHTML = buildVendorOptionsHtml(currentVendor);
+    if (currentVendor) vendorSel.value = currentVendor;
+  }
+
+  if (prodSel) {
+    const currentProd = selectedProductId || prodSel.value || "";
+    prodSel.innerHTML = buildProductOptionsHtml(currentProd);
+    if (currentProd) {
+      prodSel.value = currentProd;
+      prodSel.style.borderColor = "";
+      prodSel.style.borderWidth = "";
+      const opt = prodSel.options[prodSel.selectedIndex];
+      const price = parseFloat(opt?.dataset?.price);
+      if (costInp && !isNaN(price) && price > 0) costInp.value = price;
+      if (customInp && opt?.textContent) customInp.value = opt.textContent.trim();
+      const pCur = opt?.dataset?.currency || "";
+      if (currencySel && pCur && ACTIVE_CURRENCIES.includes(pCur)) {
+        currencySel.value = pCur;
+      }
+      if (vendorSel && opt?.dataset?.vendor && !vendorSel.value) {
+        vendorSel.value = opt.dataset.vendor;
+      }
+    }
+  }
+}
+
+function refreshQuickCreateTripSupplierSelect(selectedVendorId = "") {
+  const sel = $("qcTripSupplier");
+  if (!sel) return;
+  const targetId = selectedVendorId || sel.value || "";
+  sel.innerHTML = buildVendorOptionsHtml(targetId);
+  if (targetId) sel.value = targetId;
+}
+
+function closeQuickCreateTripModal() {
+  toggleModal("quickCreateTripModal", false);
+  STATE.quickCreateTripReturnToSupplierModal = false;
+}
+
+function closeQuickCreateSupplierModal() {
+  const returnToTrip = Boolean(STATE.quickCreateTripReturnToSupplierModal);
+  toggleModal("quickCreateSupplierModal", false);
+  STATE.quickCreateTripReturnToSupplierModal = false;
+  if (returnToTrip) {
+    toggleModal("quickCreateTripModal", true);
+  }
+}
+
+window.openQuickCreateSupplierModal = function (tr = null, fromTripModal = false) {
+  if (tr) STATE.quickCreateTargetRow = tr;
+  STATE.quickCreateTripReturnToSupplierModal = Boolean(fromTripModal);
+  if ($("qcSupplierName")) $("qcSupplierName").value = "";
+  toggleModal("quickCreateSupplierModal", true);
+  setTimeout(() => $("qcSupplierName")?.focus(), 40);
+};
+
+window.openQuickCreateTripModal = async function (tr) {
+  STATE.quickCreateTargetRow = tr || null;
+  STATE.quickCreateTripReturnToSupplierModal = false;
+  await ensureCatalogsLoaded();
+
+  const rowVendorId = tr?.querySelector(".b-vendor")?.value || "";
+  const rowServiceText = (tr?.querySelector(".b-custom-service")?.value || "").trim();
+  const rowCostVal = parseFloat(tr?.querySelector(".b-cost")?.value);
+
+  if ($("qcTripName")) $("qcTripName").value = rowServiceText;
+  if ($("qcTripCountry")) $("qcTripCountry").value = "";
+  refreshQuickCreateTripSupplierSelect(rowVendorId);
+  if ($("qcTripUnitPrice")) {
+    $("qcTripUnitPrice").value = !isNaN(rowCostVal) && rowCostVal > 0 ? String(rowCostVal) : "";
+  }
+
+  toggleModal("quickCreateTripModal", true);
+  setTimeout(() => $("qcTripName")?.focus(), 40);
+};
+
+async function submitQuickCreateSupplier() {
+  const nameInput = $("qcSupplierName");
+  const vendorName = (nameInput?.value || "").trim();
+  if (!vendorName) {
+    showToast("Supplier Name is required.");
+    nameInput?.focus();
+    return;
+  }
+
+  const existing = STATE.vendors.find((v) => v.name.toLowerCase() === vendorName.toLowerCase());
+  if (existing) {
+    refreshQuickCreateTripSupplierSelect(existing.id);
+    refreshBulkRowCatalogSelects("", existing.id);
+    const returnToTrip = Boolean(STATE.quickCreateTripReturnToSupplierModal);
+    toggleModal("quickCreateSupplierModal", false);
+    STATE.quickCreateTripReturnToSupplierModal = false;
+    if (returnToTrip) toggleModal("quickCreateTripModal", true);
+    showToast(`Supplier "${existing.name}" already exists — selected.`);
+    return;
+  }
+
+  const btn = $("submitQuickCreateSupplier");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Saving...";
+  }
+
+  try {
+    const res = await ZOHO.CRM.API.insertRecord({
+      Entity: "Vendors",
+      APIData: [
+        {
+          Vendor_Name: vendorName,
+          Main_Contact: { id: TEMP_MAIN_CONTACT_ID }
+        }
+      ],
+      Trigger: ["workflow"]
+    });
+
+    const createdId = res?.data?.[0]?.details?.id || "";
+    if (!createdId) {
+      throw new Error(res?.data?.[0]?.message || "Could not create Supplier in Zoho CRM.");
+    }
+
+    const newVendor = { id: createdId, name: vendorName, currency: "" };
+    STATE.vendors.push(newVendor);
+    STATE.vendors.sort((a, b) => a.name.localeCompare(b.name));
+    STATE.catalogsLoaded = true;
+    persistCatalogsCache();
+
+    refreshQuickCreateTripSupplierSelect(createdId);
+    refreshBulkRowCatalogSelects("", createdId);
+
+    const returnToTrip = Boolean(STATE.quickCreateTripReturnToSupplierModal);
+    toggleModal("quickCreateSupplierModal", false);
+    STATE.quickCreateTripReturnToSupplierModal = false;
+    if (returnToTrip) toggleModal("quickCreateTripModal", true);
+
+    showToast(`Supplier "${vendorName}" created and associated!`);
+  } catch (err) {
+    console.error("Quick Create Supplier error:", err);
+    showToast(err?.message || "Could not create Supplier in Zoho CRM.");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Save and Associate";
+    }
+  }
+}
+
+async function submitQuickCreateTrip() {
+  const nameInput = $("qcTripName");
+  const rawName = (nameInput?.value || "").trim();
+  if (!rawName) {
+    showToast("Trip Name is required.");
+    nameInput?.focus();
+    return;
+  }
+
+  const countryVal = ($("qcTripCountry")?.value || "").trim();
+  const vendorId = ($("qcTripSupplier")?.value || "").trim();
+  const unitPrice = parseFloat($("qcTripUnitPrice")?.value) || 0;
+  const formattedProductName = rawName.includes("|") ? rawName : `${rawName} | -`;
+
+  const btn = $("submitQuickCreateTrip");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "Saving...";
+  }
+
+  try {
+    const payload = {
+      Product_Name: formattedProductName,
+      Item_Type: "Sales and Purchase Items",
+      Product_Type: "service",
+      Service_Type: "Tour",
+      Product_Active: true,
+      Unit_Price: unitPrice
+    };
+    if (countryVal) payload.Country = countryVal;
+    if (vendorId) payload.Vendor_Name = vendorId;
+
+    const res = await ZOHO.CRM.API.insertRecord({
+      Entity: "Products",
+      APIData: [payload],
+      Trigger: ["workflow"]
+    });
+
+    const createdId = res?.data?.[0]?.details?.id || "";
+    if (!createdId) {
+      throw new Error(res?.data?.[0]?.message || "Could not create Service in Zoho CRM.");
+    }
+
+    const newProduct = {
+      id: createdId,
+      name: formattedProductName,
+      code: "",
+      unitPrice,
+      currency: "",
+      vendorId
+    };
+    STATE.products.push(newProduct);
+    STATE.products.sort((a, b) => a.name.localeCompare(b.name));
+    STATE.catalogsLoaded = true;
+    persistCatalogsCache();
+
+    refreshBulkRowCatalogSelects(createdId, vendorId);
+    closeQuickCreateTripModal();
+    showToast(`Service "${formattedProductName}" created and associated!`);
+  } catch (err) {
+    console.error("Quick Create Trip error:", err);
+    showToast(err?.message || "Could not create Service in Zoho CRM.");
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "Save and Associate";
+    }
+  }
+}
+
 window.openBulkModal = async function (dealId, prefillRows = null) {
   const b = STATE.dealFullRecord[dealId] || STATE.bookings.find((item) => item.id === dealId);
   if (!b) return;
 
   STATE.expandedBookingId = dealId;
+  STATE.quickCreateTargetRow = null;
   if (!Array.isArray(prefillRows)) {
     STATE.pendingChecklistItemIds = [];
   }
@@ -569,22 +819,8 @@ function addBulkRow(prefill = {}) {
     ? `Check-out: ${fmtShortDateNoYear(prefill.checkOutDate)} (${nights}n)`
     : "";
 
-  const vendorOptions = [
-    `<option value="">-- Select Supplier --</option>`,
-    ...STATE.vendors.map(
-      (v) => `<option value="${v.id}" data-currency="${escapeHtml(v.currency || "")}" ${v.id === matchedVendorId ? "selected" : ""}>${escapeHtml(v.name)}</option>`
-    )
-  ].join("");
-
-  const productOptions = [
-    `<option value="">-- Select Product --</option>`,
-    ...STATE.products.map(
-      (p) =>
-        `<option value="${p.id}" data-price="${p.unitPrice}" data-currency="${escapeHtml(p.currency || "")}" data-vendor="${p.vendorId}" ${
-          matchedProd && p.id === matchedProd.id ? "selected" : ""
-        }>${escapeHtml(p.name)}</option>`
-    )
-  ].join("");
+  const vendorOptions = buildVendorOptionsHtml(matchedVendorId);
+  const productOptions = buildProductOptionsHtml(matchedProd?.id || "");
 
   const currencyOptions = ACTIVE_CURRENCIES.map(
     (cur) => `<option value="${cur}" ${cur === initialCurrency ? "selected" : ""}>${cur}</option>`
@@ -600,16 +836,23 @@ function addBulkRow(prefill = {}) {
       <input type="text" class="b-time" value="${escapeHtml(initialSchedule)}" placeholder="e.g. 08:30 AM" style="width:110px; padding:5px 6px; font-size:12px;" />
     </td>
     <td>
-      <select class="b-vendor" style="width:160px; padding:5px 6px; font-size:12px;">
-        ${vendorOptions}
-      </select>
+      <div style="display:flex; gap:4px; align-items:center;">
+        <select class="b-vendor" style="width:142px; padding:5px 6px; font-size:12px;">
+          ${vendorOptions}
+        </select>
+        <button type="button" class="btn btn-secondary btn-sm b-add-vendor" title="Quick Create Supplier" style="padding:4px 7px;">+</button>
+      </div>
     </td>
     <td>
-      <select class="b-product" style="width:190px; padding:5px 6px; font-size:12px; margin-bottom:4px;">
-        ${productOptions}
-      </select>
-      <input type="text" class="b-custom-service" value="${escapeHtml(prefill.serviceName || "")}" placeholder="Custom / override service name..." style="width:190px; padding:4px 6px; font-size:11.5px; margin-bottom:4px;" />
-      <input type="text" class="b-notes" value="${escapeHtml(prefill.note || "")}" placeholder="Notes: pick-up, drop-off, flight, diet..." style="width:190px; padding:4px 6px; font-size:11.5px;" />
+      <div style="display:flex; gap:4px; align-items:center; margin-bottom:4px;">
+        <select class="b-product" style="width:170px; padding:5px 6px; font-size:12px;">
+          ${productOptions}
+        </select>
+        <button type="button" class="btn btn-secondary btn-sm b-add-product" title="Quick Create Service (Trip)" style="padding:4px 7px;">+</button>
+      </div>
+      <div style="font-size:10px; font-weight:700; color:var(--muted); margin-bottom:2px;">Ref. checklist / override name:</div>
+      <input type="text" class="b-custom-service" value="${escapeHtml(prefill.serviceName || "")}" placeholder="Custom / override service name..." style="width:196px; padding:4px 6px; font-size:11.5px; margin-bottom:4px;" />
+      <input type="text" class="b-notes" value="${escapeHtml(prefill.note || "")}" placeholder="Notes: pick-up, drop-off, flight, diet..." style="width:196px; padding:4px 6px; font-size:11.5px;" />
     </td>
     <td>
       <input type="number" class="b-pax" min="1" value="${defaultPax}" style="width:54px; padding:5px 6px; font-size:12px;" />
@@ -643,6 +886,8 @@ function addBulkRow(prefill = {}) {
 
   const prodSelect = tr.querySelector(".b-product");
   const vendorSelect = tr.querySelector(".b-vendor");
+  const addVendorBtn = tr.querySelector(".b-add-vendor");
+  const addProdBtn = tr.querySelector(".b-add-product");
   const currencySelect = tr.querySelector(".b-currency");
   const costInput = tr.querySelector(".b-cost");
   const customInput = tr.querySelector(".b-custom-service");
@@ -650,6 +895,9 @@ function addBulkRow(prefill = {}) {
   const payDateInput = tr.querySelector(".b-pay-date");
   const payAccSelect = tr.querySelector(".b-pay-account");
   const payPlaceholder = tr.querySelector(".b-pay-placeholder");
+
+  addVendorBtn.addEventListener("click", () => openQuickCreateSupplierModal(tr, false));
+  addProdBtn.addEventListener("click", () => openQuickCreateTripModal(tr));
 
   vendorSelect.addEventListener("change", () => {
     const vOpt = vendorSelect.options[vendorSelect.selectedIndex];
@@ -660,6 +908,8 @@ function addBulkRow(prefill = {}) {
   });
 
   prodSelect.addEventListener("change", () => {
+    prodSelect.style.borderColor = "";
+    prodSelect.style.borderWidth = "";
     const opt = prodSelect.options[prodSelect.selectedIndex];
     if (!opt || !opt.value) return;
     const price = parseFloat(opt.dataset.price);
@@ -710,6 +960,14 @@ async function submitBulkOperations() {
     return;
   }
 
+  rowEls.forEach((tr) => {
+    const sel = tr.querySelector(".b-product");
+    if (sel) {
+      sel.style.borderColor = "";
+      sel.style.borderWidth = "";
+    }
+  });
+
   const parsedRows = [];
   for (let i = 0; i < rowEls.length; i++) {
     const tr = rowEls[i];
@@ -733,6 +991,18 @@ async function submitBulkOperations() {
 
     if (!vendorId) {
       showToast(`Row ${i + 1}: Please select a Supplier (Vendor).`);
+      vendorSel?.focus();
+      return;
+    }
+
+    if (!productId) {
+      if (prodSel) {
+        prodSel.style.borderColor = "#dc2626";
+        prodSel.style.borderWidth = "2px";
+        prodSel.scrollIntoView({ behavior: "smooth", block: "nearest" });
+        prodSel.focus();
+      }
+      showToast(`Row ${i + 1}: Select a Product in SERVICE (PRODUCT) or create it with + before creating operations.`, 5500);
       return;
     }
 
@@ -881,7 +1151,6 @@ async function submitBulkOperations() {
   }
 }
 
-// --- MANAGE / PAY SINGLE OPERATION MODAL (WITH LIVE CRM HYDRATION & EDITABLE COSTS) ---
 function recalculateManageOpModalTotals(currencyCode = "USD") {
   const rows = [...document.querySelectorAll("#opServicesEditorWrap .op-service-edit-row")];
   let grandTotal = 0;
@@ -1480,7 +1749,6 @@ async function submitOperationUpdate() {
   }
 }
 
-// --- INDEPENDENT SUPPLIER PAYMENTS VIEW (FAST DESC LOAD + DEFAULT UNPAID FILTER + CONFIRMATION STATUS COLUMN) ---
 let supplierPaymentsEventsBound = false;
 let supplierPaymentsFetchGen = 0;
 let supplierPaymentsBulkUpdating = false;
