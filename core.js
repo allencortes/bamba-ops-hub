@@ -1,8 +1,8 @@
-// OPS Hub v2.4.6 — core.js: Constants, State, Utilities, Extra Filters, Zoho Books PO Links & Bootloader
 const CHECKLIST_FIELD_API = "OPS_Service_Checklist_Data";
 const OP_NOTES_FIELD_API = "OPS_Operations_Notes_Data";
 const GROUP_HOTEL_TRACKING_FIELD_API = "Group_Hotel_Tracking";
 const ZOHO_BOOKS_ORG_ID = "779537917";
+const TEMP_MAIN_CONTACT_ID = "5340075000074857920";
 const MANAGEMENT_PROFILES = ["administrator", "management"];
 const MANAGEMENT_ROLES = ["manager", "management", "ceo", "director"];
 const MANAGEMENT_EMAILS = ["allen@bambatravel.com", "leslie@bambatravel.com"];
@@ -44,6 +44,8 @@ const STATE = {
   pendingChecklistItemIds: [],
   selectedPlanItemsByDeal: {},
   editingOpRecord: null,
+  quickCreateTargetRow: null,
+  quickCreateTripReturnToSupplierModal: false,
   operationsByDeal: {},
   opsHydratedByDeal: {},
   opFullRecord: {},
@@ -70,7 +72,7 @@ const STATE = {
     durationPreset: "ALL",
     minDays: "",
     maxDays: "",
-    completedMode: "NORMAL" // NORMAL | BOTTOM | HIDE
+    completedMode: "NORMAL"
   },
   supplierPayments: {
     opsRecords: [],
@@ -284,7 +286,7 @@ function isGroupHotelTrackingEnabled(dealRecord) {
 
 function normalizeHotelAllocationFlags(rawFlags) {
   const base = {
-    status: "", // "" | "CONFIRMED" | "BOOKED" | "NO_ALLOCATION"
+    status: "",
     rlDeadline: "",
     rlSent: false
   };
@@ -393,7 +395,6 @@ function syncDateFilterInputsVisibility() {
   $("filterToDate")?.classList.toggle("hidden", !isCustom);
 }
 
-// --- EXTRA FILTERS MODAL HELPERS ---
 function countActiveExtraFilters() {
   let count = 0;
   const ef = STATE.extraFilters;
@@ -464,7 +465,6 @@ function clearMoreFilters() {
   showToast("Extra filters cleared.");
 }
 
-// --- PER-USER FILTER PREFERENCES (localStorage) ---
 function getUserFilterStorageKey() {
   const uid = STATE.currentUser?.id || STATE.currentUser?.email || "default";
   return `ops_hub_filters_${uid}`;
@@ -689,18 +689,18 @@ function normalizeUploadFilePayload(file) {
   const fileName = String(file.name || "attachment").trim() || "attachment";
   const mimeType = String(file.type || "application/octet-stream").trim() || "application/octet-stream";
 
-  if (typeof File === "function") {
-    if (file instanceof File) {
+  if (typeof File === "function" && file instanceof File) {
+    return file;
+  }
+
+  if (typeof Blob === "function" && file instanceof Blob) {
+    try {
       return new File([file], fileName, {
         type: mimeType,
         lastModified: file.lastModified || Date.now()
       });
-    }
-    if (typeof Blob === "function" && file instanceof Blob) {
-      return new File([file], fileName, {
-        type: mimeType,
-        lastModified: Date.now()
-      });
+    } catch (e) {
+      return file;
     }
   }
 
@@ -713,25 +713,29 @@ async function uploadFileToDealAttachment(dealId, file) {
     throw new Error("Zoho CRM uploadFile API unavailable in this widget version.");
   }
 
-  const normalizedFile = normalizeUploadFilePayload(file);
-  if (!(normalizedFile instanceof File)) {
-    throw new Error(`Input is not of type 'File' (${file.name || "unknown"})`);
-  }
+  const fileName = String(file.name || "attachment").trim() || "attachment";
+  const payloadFile = normalizeUploadFilePayload(file);
 
-  const res = await ZOHO.CRM.API.uploadFile({
-    Entity: "Deals",
-    RecordID: dealId,
-    File: {
-      Name: normalizedFile.name,
-      Content: normalizedFile
+  const attempts = [
+    { Entity: "Deals", RecordID: dealId, File: { Name: fileName, Content: payloadFile } },
+    { Entity: "Deals", RecordID: dealId, APIData: { file_name: fileName, file: payloadFile } }
+  ];
+
+  let lastErr = null;
+  for (let i = 0; i < attempts.length; i++) {
+    try {
+      const res = await ZOHO.CRM.API.uploadFile(attempts[i]);
+      const firstItem = Array.isArray(res?.data) ? res.data[0] : (res?.data || res);
+      if (firstItem?.code === "ERROR" || firstItem?.status === "error" || res?.status === "error") {
+        throw new Error(firstItem?.message || res?.message || `Failed to upload ${fileName}`);
+      }
+      return res;
+    } catch (err) {
+      lastErr = err;
     }
-  });
-
-  const firstItem = Array.isArray(res?.data) ? res.data[0] : (res?.data || res);
-  if (firstItem?.code === "ERROR" || firstItem?.status === "error" || res?.status === "error") {
-    throw new Error(firstItem?.message || res?.message || `Failed to upload ${normalizedFile.name}`);
   }
-  return res;
+
+  throw lastErr || new Error(`Failed to upload ${fileName}`);
 }
 
 function resolveZohoFileDownloadId(dealId, attachmentId) {
@@ -842,7 +846,6 @@ function parseCleanProductDetails(rawText) {
   return { title: titles, meta: paxList, items: cleanedItems };
 }
 
-// --- SUPPLIER EMAIL PASSENGER MANIFEST FORMATTER ---
 function buildSupplierPassengerDetailsText(dealId) {
   const paxList = STATE.passengersByDeal[dealId] || [];
   const full = STATE.dealFullRecord[dealId] || STATE.bookings.find((b) => b.id === dealId);
@@ -865,7 +868,6 @@ function buildSupplierPassengerDetailsText(dealId) {
   return `1. Name: ${leadName} - DOB: n/a - Nationality: n/a - Passport No: n/a - Dietary Requirements: n/a - Phone: ${leadPhone} - Mobile: ${leadPhone}`;
 }
 
-// --- DEDICATED OPS HUB SYSTEM DATA FIELDS ON DEALS ---
 function serializeChecklistData(items) {
   if (!Array.isArray(items) || !items.length) return "";
   return items.map((item) => {
@@ -1079,7 +1081,6 @@ async function persistOpMetaToCrm(dealId, opId, metaPatch) {
   if (STATE.dealFullRecord[dealId]) STATE.dealFullRecord[dealId][OP_NOTES_FIELD_API] = serialized;
 }
 
-// --- BOOTLOADER & EVENT WIRING ---
 async function runBootSequence(triggerSource) {
   if (STATE.booted) return;
   STATE.booted = true;
@@ -1275,7 +1276,6 @@ function bindEvents() {
     });
   }
 
-  // More Filters Modal events
   if ($("closeMoreFiltersModal")) $("closeMoreFiltersModal").onclick = () => toggleModal("moreFiltersModal", false);
   if ($("btnClearMoreFilters")) $("btnClearMoreFilters").onclick = clearMoreFilters;
   if ($("btnApplyMoreFilters")) $("btnApplyMoreFilters").onclick = applyMoreFiltersFromModal;
@@ -1335,7 +1335,6 @@ function bindEvents() {
     });
   });
 
-  // Load Services Modal events
   if ($("closeLoadServicesModal")) $("closeLoadServicesModal").onclick = () => toggleModal("loadServicesModal", false);
   if ($("cancelLoadServices")) $("cancelLoadServices").onclick = () => toggleModal("loadServicesModal", false);
   if ($("btnModeText")) $("btnModeText").onclick = () => setLoadServicesMode("TEXT");
@@ -1345,20 +1344,26 @@ function bindEvents() {
   if ($("servicesCsvFile")) $("servicesCsvFile").onchange = previewParsedServices;
   if ($("submitLoadServices")) $("submitLoadServices").onclick = submitLoadedServicesChecklist;
 
-  // Import Passengers Modal events
   if ($("closeImportPaxModal")) $("closeImportPaxModal").onclick = () => toggleModal("importPassengersModal", false);
   if ($("cancelImportPax")) $("cancelImportPax").onclick = () => toggleModal("importPassengersModal", false);
   if ($("btnPreviewImportPax")) $("btnPreviewImportPax").onclick = previewImportedPassengers;
   if ($("submitImportPax")) $("submitImportPax").onclick = submitImportedPassengers;
   if ($("btnUploadPaxAttachment")) $("btnUploadPaxAttachment").onclick = uploadPassengerManifestAttachment;
 
-  // Bulk Operations Modal events
   if ($("closeBulkModal")) $("closeBulkModal").onclick = () => toggleModal("bulkModal", false);
   if ($("cancelBulk")) $("cancelBulk").onclick = () => toggleModal("bulkModal", false);
   if ($("btnAddRow")) $("btnAddRow").onclick = () => addBulkRow();
   if ($("submitBulk")) $("submitBulk").onclick = submitBulkOperations;
 
-  // Pay & Schedule Modal events
+  if ($("closeQuickCreateTripModal")) $("closeQuickCreateTripModal").onclick = () => closeQuickCreateTripModal();
+  if ($("cancelQuickCreateTrip")) $("cancelQuickCreateTrip").onclick = () => closeQuickCreateTripModal();
+  if ($("btnQcTripNewSupplier")) $("btnQcTripNewSupplier").onclick = () => openQuickCreateSupplierModal(null, true);
+  if ($("submitQuickCreateTrip")) $("submitQuickCreateTrip").onclick = submitQuickCreateTrip;
+
+  if ($("closeQuickCreateSupplierModal")) $("closeQuickCreateSupplierModal").onclick = () => closeQuickCreateSupplierModal();
+  if ($("cancelQuickCreateSupplier")) $("cancelQuickCreateSupplier").onclick = () => closeQuickCreateSupplierModal();
+  if ($("submitQuickCreateSupplier")) $("submitQuickCreateSupplier").onclick = submitQuickCreateSupplier;
+
   if ($("closePayModal")) $("closePayModal").onclick = () => toggleModal("payModal", false);
   if ($("cancelPay")) $("cancelPay").onclick = () => toggleModal("payModal", false);
   if ($("btnCopyPayRef")) {
