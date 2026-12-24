@@ -1,5 +1,3 @@
-// OPS Hub v2.4.9 — operations.js: Fast Supplier Payments Loading, Scheduled Future Payment Bill Creation, Quick Create Trip/Supplier, Validation & Existing Workflows
-
 function sleepMs(ms) {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
@@ -16,7 +14,6 @@ function restoreCachedCatalogs() {
       return STATE.catalogsLoaded;
     }
   } catch (e) {
-    // ignore storage errors
   }
   return false;
 }
@@ -32,7 +29,6 @@ function persistCatalogsCache() {
       })
     );
   } catch (storageErr) {
-    // ignore quota errors
   }
 }
 
@@ -202,7 +198,6 @@ function getOperationPrimaryDate(op) {
   }
   return null;
 }
-
 
 function getOperationBooksInternalId(op) {
   if (!op) return "";
@@ -491,6 +486,8 @@ function refreshBulkRowCatalogSelects(selectedProductId = "", selectedVendorId =
   const currencySel = tr.querySelector(".b-currency");
   const costInp = tr.querySelector(".b-cost");
   const customInp = tr.querySelector(".b-custom-service");
+  const paxInp = tr.querySelector(".b-pax");
+  const totalCell = tr.querySelector(".b-line-total");
 
   if (vendorSel) {
     const currentVendor = selectedVendorId || vendorSel.value || "";
@@ -517,6 +514,13 @@ function refreshBulkRowCatalogSelects(selectedProductId = "", selectedVendorId =
         vendorSel.value = opt.dataset.vendor;
       }
     }
+  }
+
+  if (totalCell) {
+    const paxVal = Math.max(1, parseInt(paxInp?.value, 10) || 1);
+    const costVal = parseFloat(costInp?.value) || 0;
+    const curVal = currencySel?.value || "USD";
+    totalCell.textContent = fmtMoney(Number((paxVal * costVal).toFixed(2)), curVal);
   }
 }
 
@@ -729,7 +733,7 @@ window.openBulkModal = async function (dealId, prefillRows = null) {
 
   const tbody = $("bulkTbody");
   if (tbody) {
-    tbody.innerHTML = `<tr><td colspan="10" class="empty-state" style="padding:14px;">Loading Suppliers &amp; Products catalog...</td></tr>`;
+    tbody.innerHTML = `<tr><td colspan="11" class="empty-state" style="padding:14px;">Loading Suppliers &amp; Products catalog...</td></tr>`;
   }
   toggleModal("bulkModal", true);
 
@@ -815,6 +819,8 @@ function addBulkRow(prefill = {}) {
     ? parseFloat(prefill.estCost)
     : (matchedProd ? matchedProd.unitPrice : 0);
 
+  const initialLineTotal = Number((defaultPax * initialCost).toFixed(2));
+
   const nights = calcHotelNights(defaultDate, prefill.checkOutDate);
   const initialSchedule = nights
     ? `Check-out: ${fmtShortDateNoYear(prefill.checkOutDate)} (${nights}n)`
@@ -866,6 +872,9 @@ function addBulkRow(prefill = {}) {
     <td>
       <input type="number" class="b-cost" step="0.01" min="0" value="${initialCost}" style="width:80px; padding:5px 6px; font-size:12px;" />
     </td>
+    <td class="mono b-line-total" style="font-weight:700; white-space:nowrap; vertical-align:middle;">
+      ${escapeHtml(fmtMoney(initialLineTotal, initialCurrency))}
+    </td>
     <td>
       <select class="b-pay-flow" style="width:136px; padding:5px 6px; font-size:12px;">
         <option value="AWAITING">Awaiting Payment</option>
@@ -889,13 +898,28 @@ function addBulkRow(prefill = {}) {
   const vendorSelect = tr.querySelector(".b-vendor");
   const addVendorBtn = tr.querySelector(".b-add-vendor");
   const addProdBtn = tr.querySelector(".b-add-product");
+  const paxInput = tr.querySelector(".b-pax");
   const currencySelect = tr.querySelector(".b-currency");
   const costInput = tr.querySelector(".b-cost");
+  const lineTotalEl = tr.querySelector(".b-line-total");
   const customInput = tr.querySelector(".b-custom-service");
   const flowSelect = tr.querySelector(".b-pay-flow");
   const payDateInput = tr.querySelector(".b-pay-date");
   const payAccSelect = tr.querySelector(".b-pay-account");
   const payPlaceholder = tr.querySelector(".b-pay-placeholder");
+
+  const updateRowTotal = () => {
+    const paxVal = Math.max(1, parseInt(paxInput.value, 10) || 1);
+    const costVal = parseFloat(costInput.value) || 0;
+    const curVal = currencySelect.value || "USD";
+    if (lineTotalEl) {
+      lineTotalEl.textContent = fmtMoney(Number((paxVal * costVal).toFixed(2)), curVal);
+    }
+  };
+
+  paxInput.addEventListener("input", updateRowTotal);
+  costInput.addEventListener("input", updateRowTotal);
+  currencySelect.addEventListener("change", updateRowTotal);
 
   addVendorBtn.addEventListener("click", () => openQuickCreateSupplierModal(tr, false));
   addProdBtn.addEventListener("click", () => openQuickCreateTripModal(tr));
@@ -905,6 +929,7 @@ function addBulkRow(prefill = {}) {
     const vCur = vOpt?.dataset?.currency || "";
     if (vCur && ACTIVE_CURRENCIES.includes(vCur)) {
       currencySelect.value = vCur;
+      updateRowTotal();
     }
   });
 
@@ -923,6 +948,7 @@ function addBulkRow(prefill = {}) {
     if (pCur && ACTIVE_CURRENCIES.includes(pCur)) {
       currencySelect.value = pCur;
     }
+    updateRowTotal();
   });
 
   flowSelect.addEventListener("change", () => {
@@ -1176,6 +1202,14 @@ function recalculateManageOpModalTotals(currencyCode = "USD") {
   if (totalBadge) {
     totalBadge.textContent = fmtMoney(grandTotal, currencyCode);
   }
+  const curLabel = $("opModalCostCurLabel");
+  if (curLabel) {
+    curLabel.textContent = currencyCode;
+  }
+  const totCurLabel = $("opModalTotalCurLabel");
+  if (totCurLabel) {
+    totCurLabel.textContent = currencyCode;
+  }
   if ($("payAmount")) {
     $("payAmount").value = grandTotal;
   }
@@ -1308,6 +1342,23 @@ window.openPayModal = async function (dealId, opId) {
   if ($("payResStatus")) {
     $("payResStatus").value = op.Bill_Status || "Supplier Confirmation Awaited";
   }
+
+  const payCurSel = $("payCurrency");
+  if (payCurSel) {
+    const currencyList = ACTIVE_CURRENCIES.includes(opCurrency)
+      ? ACTIVE_CURRENCIES
+      : [opCurrency, ...ACTIVE_CURRENCIES];
+    payCurSel.innerHTML = currencyList
+      .map((cur) => `<option value="${escapeHtml(cur)}" ${cur === opCurrency ? "selected" : ""}>${escapeHtml(cur)}</option>`)
+      .join("");
+    payCurSel.value = opCurrency;
+    payCurSel.disabled = isBillLocked;
+    payCurSel.title = isBillLocked ? "Currency locked because payment/Bill is already synced with Zoho Books." : "Select Operation Currency";
+    payCurSel.onchange = () => {
+      recalculateManageOpModalTotals((payCurSel.value || opCurrency).trim().toUpperCase());
+    };
+  }
+
   if ($("paySupplierConf")) {
     $("paySupplierConf").value = meta.conf || "";
   }
@@ -1379,10 +1430,10 @@ window.openPayModal = async function (dealId, opId) {
 
       const initialGrandTotal = parseFloat(op.Grand_Total) || lines.reduce((s, l) => s + l.total, 0);
       const pricingLockBanner = isBillLocked
-        ? `<div style="padding:6px 12px; background:#fef3c7; color:#92400e; font-size:11.5px; font-weight:600; border-bottom:1px solid #fde68a;">🔒 Cost locked because payment/Bill is already synced with Zoho Books.</div>`
+        ? `<div style="padding:6px 12px; background:#fef3c7; color:#92400e; font-size:11.5px; font-weight:600; border-bottom:1px solid #fde68a;">🔒 Cost &amp; Currency locked because payment/Bill is already synced with Zoho Books.</div>`
         : `<div style="padding:6px 12px; background:#eff6ff; color:#1e40af; font-size:11.5px; display:flex; justify-content:space-between; align-items:center;">
-            <span>✏️ Editing Pax or Cost pp updates the Purchase Order in Zoho Books automatically.</span>
-            <span>Total (${escapeHtml(opCurrency)}): <strong id="opModalLiveGrandTotal" class="mono">${escapeHtml(fmtMoney(initialGrandTotal, opCurrency))}</strong></span>
+            <span>✏️ Editing Pax, Cost pp or Currency updates the Purchase Order in Zoho Books automatically.</span>
+            <span>Total (<span id="opModalTotalCurLabel">${escapeHtml(opCurrency)}</span>): <strong id="opModalLiveGrandTotal" class="mono">${escapeHtml(fmtMoney(initialGrandTotal, opCurrency))}</strong></span>
           </div>`;
 
       wrap.innerHTML = `
@@ -1394,7 +1445,7 @@ window.openPayModal = async function (dealId, opId) {
               <th>Date</th>
               <th>Schedule</th>
               <th>Pax</th>
-              <th>Cost pp (${escapeHtml(opCurrency)})</th>
+              <th>Cost pp (<span id="opModalCostCurLabel">${escapeHtml(opCurrency)}</span>)</th>
               <th>Subtotal</th>
               <th>Service Conf #</th>
               <th>Service Note</th>
@@ -1406,7 +1457,10 @@ window.openPayModal = async function (dealId, opId) {
 
       if (canEditLinePricing) {
         wrap.querySelectorAll(".op-line-pax, .op-line-cost").forEach((inp) => {
-          inp.addEventListener("input", () => recalculateManageOpModalTotals(opCurrency));
+          inp.addEventListener("input", () => {
+            const activeCur = ($("payCurrency")?.value || opCurrency).trim().toUpperCase();
+            recalculateManageOpModalTotals(activeCur);
+          });
         });
       }
     }
@@ -1440,6 +1494,8 @@ async function submitOperationUpdate() {
   const dealId = STATE.expandedBookingId || op.Booking_Name?.id || "";
 
   const newStatus = $("payResStatus")?.value || op.Bill_Status;
+  const origCurrency = (op.Currency || "USD").trim().toUpperCase();
+  const newCurrency = ($("payCurrency")?.value || origCurrency).trim().toUpperCase();
   const opConf = ($("paySupplierConf")?.value || "").trim();
   const opNote = ($("payHubOpNote")?.value || "").trim();
   const detailsNotes = ($("payDetailsNotes")?.value || "").trim();
@@ -1447,6 +1503,7 @@ async function submitOperationUpdate() {
   const payAction = $("payActionType")?.value || "NONE";
 
   const isBillLocked = Boolean(op.Books_Bill_ID) || (op.Payment_Status === "Paid" && Boolean(op.st_Payment_to_Books));
+  const currencyChanged = !isBillLocked && Boolean(newCurrency) && newCurrency !== origCurrency;
   const lineRows = [...document.querySelectorAll("#opServicesEditorWrap .op-service-edit-row")];
   const updatedLinesMeta = {};
   const existingSubform = Array.isArray(op.Product_Details) ? [...op.Product_Details] : null;
@@ -1522,6 +1579,10 @@ async function submitOperationUpdate() {
     Passenger_Details: passengerDetails
   };
 
+  if (currencyChanged) {
+    baseUpdatePayload.Currency = newCurrency;
+  }
+
   if (subformChanged && existingSubform && existingSubform.length > 0) {
     baseUpdatePayload.Product_Details = existingSubform;
     if (collectedDates.length > 0) {
@@ -1548,8 +1609,8 @@ async function submitOperationUpdate() {
         return;
       }
 
-      if (subformChanged) {
-        showToast("Step 1/2: Updating PO amounts in Zoho CRM...");
+      if (subformChanged || currencyChanged) {
+        showToast("Step 1/2: Updating PO details in Zoho CRM...");
         await ZOHO.CRM.API.updateRecord({
           Entity: "Bills",
           APIData: baseUpdatePayload,
@@ -1603,8 +1664,8 @@ async function submitOperationUpdate() {
       const syncBooks = Boolean($("paySendBooks")?.checked);
       const hasExistingBill = Boolean(String(op.Books_Bill_ID || "").trim());
 
-      if (subformChanged) {
-        showToast("Step 1/2: Updating PO amounts in Zoho Books...");
+      if (subformChanged || currencyChanged) {
+        showToast("Step 1/2: Updating PO details in Zoho Books...");
         await ZOHO.CRM.API.updateRecord({
           Entity: "Bills",
           APIData: baseUpdatePayload,
@@ -2046,7 +2107,6 @@ async function hydrateDealsForSupplierRows(opsList, myGen) {
             STATE.dealFullRecord[dId] = dRes.data[0];
           }
         } catch (err) {
-          // ignore missing or restricted parent deal
         }
       })
     );
