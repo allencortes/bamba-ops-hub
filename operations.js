@@ -189,9 +189,6 @@ function getOperationServiceLines(op) {
 function getOperationPrimaryDate(op) {
   if (!op) return null;
   const fullOp = STATE.opFullRecord[op.id] || op;
-  if (fullOp.Bill_Date || op.Bill_Date) {
-    return parseDateSafe(fullOp.Bill_Date || op.Bill_Date);
-  }
   const subLines = Array.isArray(fullOp.Product_Details) ? fullOp.Product_Details : [];
   if (subLines.length > 0) {
     const validDates = subLines
@@ -200,8 +197,12 @@ function getOperationPrimaryDate(op) {
       .sort((a, b) => a.getTime() - b.getTime());
     if (validDates.length > 0) return validDates[0];
   }
+  if (fullOp.Bill_Date || op.Bill_Date) {
+    return parseDateSafe(fullOp.Bill_Date || op.Bill_Date);
+  }
   return null;
 }
+
 
 function getOperationBooksInternalId(op) {
   if (!op) return "";
