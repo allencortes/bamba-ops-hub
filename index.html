@@ -441,6 +441,7 @@
                 <th>Pax</th>
                 <th>Currency</th>
                 <th>Cost pp</th>
+                <th>Total</th>
                 <th>Payment Flow</th>
                 <th>Pay Date / Account</th>
                 <th></th>
@@ -573,14 +574,21 @@
           </div>
 
           <div class="form-group">
-            <label>Supplier Confirmation # (Stored in OPS Hub Data)</label>
-            <input type="text" id="paySupplierConf" placeholder="e.g. CONF-884920 or bus locator..." />
+            <label>Currency</label>
+            <select id="payCurrency"></select>
           </div>
         </div>
 
-        <div class="form-group">
-          <label>OPS Hub Note for this Operation (e.g. Pending: passport missing, voucher details)</label>
-          <input type="text" id="payHubOpNote" placeholder="Visible directly in the Operations table..." />
+        <div class="form-grid-2">
+          <div class="form-group">
+            <label>Supplier Confirmation # (Stored in OPS Hub Data)</label>
+            <input type="text" id="paySupplierConf" placeholder="e.g. CONF-884920 or bus locator..." />
+          </div>
+
+          <div class="form-group">
+            <label>OPS Hub Note for this Operation (e.g. Pending: passport missing, voucher details)</label>
+            <input type="text" id="payHubOpNote" placeholder="Visible directly in the Operations table..." />
+          </div>
         </div>
 
         <div class="form-group" style="margin-top:8px;">
