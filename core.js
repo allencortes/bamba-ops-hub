@@ -625,6 +625,54 @@ function sanitizeServiceTitle(rawName) {
     .trim() || "Service";
 }
 
+function linkifyTextNodes(doc, root) {
+  const urlRegex = /(https?:\/\/[^\s<>"']+)/gi;
+  const walker = doc.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+  const textNodes = [];
+
+  let current = walker.nextNode();
+  while (current) {
+    if (current.parentElement && current.parentElement.tagName !== "A" && urlRegex.test(current.nodeValue || "")) {
+      textNodes.push(current);
+    }
+    urlRegex.lastIndex = 0;
+    current = walker.nextNode();
+  }
+
+  textNodes.forEach((node) => {
+    const text = node.nodeValue || "";
+    const parts = text.split(/(https?:\/\/[^\s<>"']+)/gi);
+    if (parts.length <= 1) return;
+
+    const frag = doc.createDocumentFragment();
+    parts.forEach((part) => {
+      if (!part) return;
+      if (/^https?:\/\//i.test(part)) {
+        const trailingMatch = part.match(/([.,;:!?)\]]+)$/);
+        const cleanUrl = trailingMatch ? part.slice(0, -trailingMatch[1].length) : part;
+        const trailing = trailingMatch ? trailingMatch[1] : "";
+
+        const a = doc.createElement("a");
+        a.setAttribute("href", cleanUrl);
+        a.setAttribute("target", "_blank");
+        a.setAttribute("rel", "noopener noreferrer");
+        a.textContent = cleanUrl;
+        frag.appendChild(a);
+
+        if (trailing) {
+          frag.appendChild(doc.createTextNode(trailing));
+        }
+      } else {
+        frag.appendChild(doc.createTextNode(part));
+      }
+    });
+
+    if (node.parentNode) {
+      node.parentNode.replaceChild(frag, node);
+    }
+  });
+}
+
 function sanitizeNoteHtml(rawHtml) {
   if (!rawHtml) return "";
   try {
@@ -641,9 +689,14 @@ function sanitizeNoteHtml(rawHtml) {
       }
     });
 
+    linkifyTextNodes(doc, doc.body);
+
     return doc.body.innerHTML.trim();
   } catch (e) {
-    return escapeHtml(rawHtml);
+    return escapeHtml(rawHtml).replace(
+      /(https?:\/\/[^\s<>"']+)/gi,
+      '<a href="$1" target="_blank" rel="noopener noreferrer">$1</a>'
+    );
   }
 }
 
@@ -684,10 +737,20 @@ window.syncSingleTrip = async function (e, dealId) {
   showToast("Trip data refreshed!");
 };
 
-function normalizeUploadFilePayload(file) {
+async function normalizeUploadFilePayload(file) {
   if (!file) return null;
   const fileName = String(file.name || "attachment").trim() || "attachment";
   const mimeType = String(file.type || "application/octet-stream").trim() || "application/octet-stream";
+
+  if (typeof file.arrayBuffer === "function") {
+    try {
+      const buf = await file.arrayBuffer();
+      return new File([buf], fileName, {
+        type: mimeType,
+        lastModified: file.lastModified || Date.now()
+      });
+    } catch (e) {}
+  }
 
   if (typeof File === "function" && file instanceof File) {
     return file;
@@ -714,11 +777,11 @@ async function uploadFileToDealAttachment(dealId, file) {
   }
 
   const fileName = String(file.name || "attachment").trim() || "attachment";
-  const payloadFile = normalizeUploadFilePayload(file);
+  const payloadFile = await normalizeUploadFilePayload(file);
 
   const attempts = [
     { Entity: "Deals", RecordID: dealId, File: { Name: fileName, Content: payloadFile } },
-    { Entity: "Deals", RecordID: dealId, APIData: { file_name: fileName, file: payloadFile } }
+    { Entity: "Deals", RecordID: dealId, File: payloadFile }
   ];
 
   let lastErr = null;
