@@ -1391,6 +1391,7 @@ function bindEvents() {
       if (targetView) targetView.classList.remove("hidden");
 
       if (target === "finance") renderFinanceOverview();
+      if (target === "control-tower" && typeof initControlTower === "function") initControlTower();
       if (target === "groups" && typeof initGroupsView === "function") initGroupsView(false);
       if (target === "supplier-payments" && typeof initSupplierPaymentsView === "function") {
         initSupplierPaymentsView(false);
