@@ -1292,3 +1292,35 @@ tr:hover {
   gap: 8px;
   align-items: center;
 }
+
+/* Contiki Control Tower: follows the existing Ops Hub palette. */
+.ct-shell{display:grid;gap:16px;padding:4px 0 22px}
+.ct-header,.ct-summary-header{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.ct-header h2{font-size:21px;line-height:1.25;margin-bottom:4px}
+.ct-notice{padding:10px 14px;border-radius:8px;background:var(--info-bg);color:var(--info-text)}
+.ct-notice.ct-warning{background:var(--warn-bg);color:#92400e}
+.ct-metrics{display:grid;grid-template-columns:repeat(auto-fit,minmax(125px,1fr));gap:10px}
+.ct-metric,.ct-dep{border:1px solid var(--border);background:var(--surface);padding:12px;border-radius:var(--radius);box-shadow:var(--shadow)}
+.ct-metric b{display:block;font-size:26px;line-height:1.2;margin:5px 0}
+.ct-metric small,.ct-row-sub{display:block;color:var(--muted);font-size:11px}
+.ct-toolbar{display:flex;align-items:end;flex-wrap:wrap;gap:8px;background:var(--surface);padding:12px;border:1px solid var(--border);border-radius:var(--radius)}
+.ct-toolbar label{display:flex;flex-direction:column;gap:3px;font-weight:600;min-width:130px}
+.ct-toolbar input,.ct-toolbar select{font:inherit;max-width:240px;padding:7px;border:1px solid var(--border);border-radius:6px;background:white;color:var(--text)}
+.ct-departures{display:grid;grid-template-columns:repeat(auto-fit,minmax(170px,1fr));gap:9px}
+.ct-dep{text-align:left;color:var(--text);cursor:pointer;display:grid;gap:5px}
+.ct-dep:hover,.ct-dep:focus-visible{border-color:var(--primary)}
+.ct-dep[aria-pressed=true]{outline:2px solid var(--primary)}
+.ct-dep-bar{height:7px;background:var(--border);border-radius:8px;overflow:hidden}
+.ct-dep-bar span{display:block;height:100%;background:var(--success)}
+.ct-table-wrap{overflow:auto;border:1px solid var(--border);border-radius:var(--radius);background:var(--surface)}
+.ct-table{border-collapse:collapse;min-width:1020px;width:100%;table-layout:fixed}
+.ct-table th{position:sticky;top:0;background:var(--surface-alt);color:var(--muted);font-size:11px;text-align:left}
+.ct-table th,.ct-table td{padding:10px;vertical-align:top;word-break:break-word;border-bottom:1px solid var(--border)}
+.ct-table th:nth-child(1){width:13%}.ct-table th:nth-child(2){width:20%}.ct-table th:nth-child(3){width:15%}.ct-table th:nth-child(4){width:15%}.ct-table th:nth-child(5){width:14%}.ct-table th:nth-child(6){width:23%}
+.ct-table tbody tr:hover{background:var(--surface-alt)}
+.ct-pill{display:inline-flex;padding:3px 8px;border-radius:100px;font-size:11px;font-weight:700;line-height:1.4}
+.ct-pill.paid{background:var(--success-bg);color:#166534}.ct-pill.confirmed,.ct-pill.allocation{background:var(--info-bg);color:#075985}
+.ct-pill.pending{background:var(--danger-bg);color:#991b1b}.ct-pill.verify,.ct-pill.unlinked{background:var(--warn-bg);color:#92400e}
+.ct-footnote{color:var(--muted);font-size:11px}.ct-table a{color:var(--primary);font-weight:600}
+.ct-detail{white-space:pre-wrap;margin-top:4px;color:var(--muted);font-size:11px}
+@media(max-width:700px){.ct-toolbar label{flex:1}.ct-toolbar input,.ct-toolbar select{max-width:none;width:100%}}
