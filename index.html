@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>Bamba Travel — OPS Hub</title>
   <script src="https://live.zwidgets.com/js-sdk/1.2/ZohoEmbededAppSDK.min.js"></script>
-  <link rel="stylesheet" href="styles.css?v=2.4.9" />
+  <link rel="stylesheet" href="styles.css?v=2.4.9-ct1" />
 </head>
 <body>
   <header class="topbar">
@@ -13,6 +13,7 @@
       <nav class="tabs" id="mainTabs">
         <button class="tab-btn active" data-tab="operations">Operations</button>
         <button class="tab-btn" data-tab="finance">Finance</button>
+        <button class="tab-btn" data-tab="control-tower">Control Tower</button>
         <button class="tab-btn hidden" data-tab="groups">Groups</button>
         <button class="tab-btn hidden" id="tabBtnSupplierPayments" data-tab="supplier-payments">Supplier Payments</button>
       </nav>
@@ -76,6 +77,28 @@
         <div class="empty-state">Loading Bookings...</div>
       </div>
     </div>
+
+     <div id="tab-control-tower" class="tab-view hidden">
+   <section class="ct-shell" aria-label="Contiki Operations Control Tower">
+     <div class="ct-header"><div><h2>Contiki Operations Control Tower</h2><p class="subtitle">2027 departures · All planned services and supplier operations</p></div><button type="button" id="ctRefresh" class="btn-reset-navy">Refresh from CRM</button></div>
+     <div id="ctNotice" role="status" aria-live="polite" class="ct-notice">Open this tab to load live CRM data.</div>
+     <div id="ctMetrics" class="ct-metrics"></div>
+     <div id="ctFinance" class="ct-metrics"></div>
+     <div class="ct-toolbar">
+       <label>Departure<select id="ctDeparture"><option value="ALL">All departures</option></select></label>
+       <label>Sales stage<select id="ctStage"><option value="ALL">All stages</option><option>Booking Won</option><option>Booking On Request</option></select></label>
+       <label>Service<select id="ctCategory"><option value="ALL">All services</option><option>Accommodation</option><option>Transport</option><option>Activities &amp; entrances</option><option>Guide</option><option>Meals</option><option>Logistics &amp; documentation</option><option>Other</option></select></label>
+       <label>Status<select id="ctStatus"><option value="ALL">All statuses</option><option value="pending">Needs confirmation</option><option value="allocation">Hold / allocation</option><option value="verify">Needs verification</option><option value="confirmed">Confirmed</option><option value="paid">Confirmed &amp; paid</option><option value="unlinked">Unmatched operation</option></select></label>
+       <label>Search<input id="ctSearch" type="search" placeholder="Supplier, city, service…"></label>
+       <label>Urgency<select id="ctUrgency"><option value="ALL">All dates</option><option value="14">Within 14 days</option><option value="30">Within 30 days</option></select></label>
+     </div>
+     <div class="ct-summary-header"><h3>Departure readiness</h3><span class="subtitle">Click a departure to filter the service register.</span></div>
+     <div id="ctDepartures" class="ct-departures"></div>
+     <div class="ct-summary-header"><h3>Service register</h3><span id="ctCount" class="subtitle"></span><button type="button" id="ctExport" class="btn-reset-navy">Export CSV</button></div>
+     <div class="ct-table-wrap"><table class="ct-table"><thead><tr><th>Departure / day</th><th>Service</th><th>Supplier / owner</th><th>Operational status</th><th>Payment / due date</th><th>Evidence / next action</th></tr></thead><tbody id="ctRows"><tr><td colspan="6">Awaiting CRM data.</td></tr></tbody></table></div>
+     <p class="ct-footnote">Read-only. Checklist ticks and allocation flags are not proof of supplier confirmation. Payment is shown as recorded in CRM, not as independent bank reconciliation. Operation totals are counted once per currency within current filters; they are not exact outstanding balances or per-service allocations. Unmatched Operations and incomplete data are surfaced for review. The data is refreshed when opened and while this view remains active.</p>
+   </section>
+ </div>
 
     <div id="tab-finance" class="tab-view hidden">
       <div class="section-header">
@@ -680,9 +703,10 @@
   </div>
 
   <div id="toast" class="toast hidden"></div>
-  <script src="core.js?v=2.4.9"></script>
+  <script src="core.js?v=2.4.9-ct1"></script>
   <script src="bookings.js?v=2.4.9"></script>
   <script src="operations.js?v=2.4.9"></script>
   <script src="groups.js?v=2.4.9"></script>
+  <script src="control-tower.js?v=1.0.0"></script>
 </body>
 </html>
