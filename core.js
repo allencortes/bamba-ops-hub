@@ -5,7 +5,8 @@ const ZOHO_BOOKS_ORG_ID = "779537917";
 const TEMP_MAIN_CONTACT_ID = "5340075000074857920";
 const MANAGEMENT_PROFILES = ["administrator", "management"];
 const MANAGEMENT_ROLES = ["manager", "management", "ceo", "director"];
-const MANAGEMENT_EMAILS = ["allen@bambatravel.com", "leslie@bambatravel.com"];
+const MANAGEMENT_EMAILS = ["allen@bambatravel.com", "leslie@bambatravel.com", "paul@bambatravel.com", "sandra@bambatravel.com"];
+const SUPPLIER_PAYMENTS_EMAILS = ["allen@bambatravel.com", "leslie@bambatravel.com"];
 const CATALOG_CACHE_KEY = "ops_hub_catalogs_v3";
 const CATALOG_TTL_MS = 12 * 60 * 60 * 1000;
 const USERS_SESSION_KEY = "ops_hub_active_users_v1";
@@ -565,22 +566,14 @@ function canManageOwner() {
   if (!user) return false;
 
   const email = (user.email || user.email_id || "").trim().toLowerCase();
-  if (email && MANAGEMENT_EMAILS.includes(email)) return true;
-
-  const profileName = (user.profile?.name || "").trim().toLowerCase();
-  if (profileName && MANAGEMENT_PROFILES.some((p) => profileName.includes(p))) return true;
-
-  const roleName = (user.role?.name || "").trim().toLowerCase();
-  if (roleName && MANAGEMENT_ROLES.some((r) => roleName.includes(r))) return true;
-
-  return false;
+  return Boolean(email && MANAGEMENT_EMAILS.includes(email));
 }
 
 function canViewSupplierPayments() {
   const user = STATE.currentUser;
   if (!user) return false;
   const email = (user.email || user.email_id || "").trim().toLowerCase();
-  return Boolean(email && MANAGEMENT_EMAILS.includes(email));
+  return Boolean(email && SUPPLIER_PAYMENTS_EMAILS.includes(email));
 }
 
 function syncSupplierPaymentsTabVisibility() {
