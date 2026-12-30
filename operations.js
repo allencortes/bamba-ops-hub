@@ -961,6 +961,52 @@ function addBulkRow(prefill = {}) {
   tbody.appendChild(tr);
 }
 
+async function waitForOperationField(opId, fieldName, maxAttempts = 5, delayMs = 1500) {
+  for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+    try {
+      const res = await ZOHO.CRM.API.getRecord({ Entity: "Bills", RecordID: opId });
+      const rec = res?.data?.[0];
+      if (rec) {
+        STATE.opFullRecord[opId] = rec;
+        if (String(rec[fieldName] || "").trim()) {
+          return rec;
+        }
+      }
+    } catch (err) {
+    }
+    if (attempt < maxAttempts) {
+      await sleepMs(delayMs);
+    }
+  }
+  return STATE.opFullRecord[opId] || null;
+}
+
+async function fetchOperationRecordSafe(opId) {
+  try {
+    const res = await ZOHO.CRM.API.getRecord({ Entity: "Bills", RecordID: opId });
+    if (res?.data?.[0]) {
+      STATE.opFullRecord[opId] = res.data[0];
+      return res.data[0];
+    }
+  } catch (err) {
+  }
+  return null;
+}
+
+function upsertOperationInDealState(dealId, opRecord) {
+  if (!dealId || !opRecord?.id) return;
+  if (!Array.isArray(STATE.operationsByDeal[dealId])) {
+    STATE.operationsByDeal[dealId] = [];
+  }
+  STATE.opFullRecord[opRecord.id] = opRecord;
+  const idx = STATE.operationsByDeal[dealId].findIndex((o) => String(o.id) === String(opRecord.id));
+  if (idx > -1) {
+    STATE.operationsByDeal[dealId][idx] = { ...STATE.operationsByDeal[dealId][idx], ...opRecord };
+  } else {
+    STATE.operationsByDeal[dealId].push(opRecord);
+  }
+}
+
 async function waitForCreatedOperationsForDeal(dealId, expectedMinCount, maxAttempts = 3, delayMs = 1500) {
   for (let attempt = 1; attempt <= maxAttempts; attempt++) {
     delete STATE.opsHydratedByDeal[dealId];
@@ -1068,7 +1114,9 @@ async function submitBulkOperations() {
   const bkNum = String(b.Booking_Number || "").trim();
 
   const recordsToInsert = [];
+  const paidNowPlans = [];
 
+  let groupIdx = 0;
   groupsMap.forEach((rows) => {
     const first = rows[0];
     const sortedDates = rows.map((r) => r.date).filter(Boolean).sort();
@@ -1104,7 +1152,7 @@ async function submitBulkOperations() {
       Currency: first.currency || "USD",
       Bill_Date: earliestDate,
       Bill_Status: "Supplier Confirmation Awaited",
-      Payment_Status: isPaidNow ? "Paid" : (isScheduled ? "Programmed Payment" : "Awaiting Payment"),
+      Payment_Status: isScheduled ? "Programmed Payment" : "Awaiting Payment",
       Group_Departure_Operation: isGroupDeparture,
       Passenger_Details: manifestText,
       Service_Notes: combinedServiceNotes,
@@ -1119,14 +1167,16 @@ async function submitBulkOperations() {
     }
 
     if (isPaidNow) {
-      billPayload.st_Payment_Date = first.payDate || toIsoDateInput(new Date());
-      billPayload.st_Payment_Amount = grandTotal;
-      billPayload.st_Payment_platform = first.payAccount;
-      if (STATE.currentUser?.id) billPayload.Payment_By = STATE.currentUser.id;
-      billPayload.st_Payment_to_Books = true;
+      paidNowPlans.push({
+        index: groupIdx,
+        payDate: first.payDate || toIsoDateInput(new Date()),
+        payAmount: grandTotal,
+        payAccount: first.payAccount
+      });
     }
 
     recordsToInsert.push(billPayload);
+    groupIdx++;
   });
 
   const submitBtn = $("submitBulk");
@@ -1137,11 +1187,15 @@ async function submitBulkOperations() {
 
   try {
     showToast(`Creating ${recordsToInsert.length} Operation(s) in Zoho CRM...`);
-    await ZOHO.CRM.API.insertRecord({
+    const insertRes = await ZOHO.CRM.API.insertRecord({
       Entity: "Bills",
       APIData: recordsToInsert,
       Trigger: ["workflow"]
     });
+
+    const createdIds = Array.isArray(insertRes?.data)
+      ? insertRes.data.map((d) => d?.details?.id || "").filter(Boolean)
+      : [];
 
     if (Array.isArray(STATE.pendingChecklistItemIds) && STATE.pendingChecklistItemIds.length > 0) {
       const entry = STATE.checklistByDeal[dealId];
@@ -1156,14 +1210,59 @@ async function submitBulkOperations() {
       delete STATE.selectedPlanItemsByDeal[dealId];
     }
 
-    const prevOpsCount = Array.isArray(STATE.operationsByDeal[dealId]) ? STATE.operationsByDeal[dealId].length : 0;
-    (STATE.operationsByDeal[dealId] || []).forEach((existingOp) => {
-      if (existingOp?.id) delete STATE.opFullRecord[existingOp.id];
-    });
-    delete STATE.opsHydratedByDeal[dealId];
-    await waitForCreatedOperationsForDeal(dealId, prevOpsCount + recordsToInsert.length, 3, 1500);
-    autoMatchChecklistWithOperations(dealId);
+    if (createdIds.length > 0) {
+      const fetchedList = await Promise.all(createdIds.map((id) => fetchOperationRecordSafe(id)));
+      fetchedList.forEach((rec) => {
+        if (rec) upsertOperationInDealState(dealId, rec);
+      });
+    }
 
+    if (paidNowPlans.length > 0 && Array.isArray(insertRes?.data)) {
+      for (const plan of paidNowPlans) {
+        const opId = insertRes.data[plan.index]?.details?.id || "";
+        if (!opId) continue;
+
+        showToast("Step 1/2: Creating Bill in Zoho Books...");
+        await waitForOperationField(opId, "Books_PO_ID", 4, 1500);
+
+        await ZOHO.CRM.API.updateRecord({
+          Entity: "Bills",
+          APIData: { id: opId, Create_Bill: true },
+          Trigger: ["workflow"]
+        });
+
+        await waitForOperationField(opId, "Books_Bill_ID", 5, 1600);
+
+        showToast("Step 2/2: Recording payment in Zoho Books...");
+        const payPayload = {
+          id: opId,
+          Payment_Status: "Paid",
+          st_Payment_Date: plan.payDate,
+          st_Payment_Amount: plan.payAmount,
+          st_Payment_platform: plan.payAccount,
+          st_Payment_to_Books: true
+        };
+        if (STATE.currentUser?.id) payPayload.Payment_By = STATE.currentUser.id;
+
+        await ZOHO.CRM.API.updateRecord({
+          Entity: "Bills",
+          APIData: payPayload,
+          Trigger: ["workflow"]
+        });
+
+        await sleepMs(1200);
+        const refreshed = await fetchOperationRecordSafe(opId);
+        if (refreshed) upsertOperationInDealState(dealId, refreshed);
+      }
+    }
+
+    if (createdIds.length === 0) {
+      const prevOpsCount = Array.isArray(STATE.operationsByDeal[dealId]) ? STATE.operationsByDeal[dealId].length : 0;
+      delete STATE.opsHydratedByDeal[dealId];
+      await waitForCreatedOperationsForDeal(dealId, prevOpsCount + recordsToInsert.length, 3, 1500);
+    }
+
+    autoMatchChecklistWithOperations(dealId);
     toggleModal("bulkModal", false);
     applyFilters();
     showToast(`Created ${recordsToInsert.length} Operation(s) successfully!`);
@@ -1616,7 +1715,7 @@ async function submitOperationUpdate() {
           APIData: baseUpdatePayload,
           Trigger: ["workflow"]
         });
-        await sleepMs(1200);
+        await sleepMs(1600);
       } else {
         await ZOHO.CRM.API.updateRecord({
           Entity: "Bills",
@@ -1662,22 +1761,42 @@ async function submitOperationUpdate() {
         : (subformChanged ? Number(computedNewGrandTotal.toFixed(2)) : (parseFloat(op.Grand_Total) || 0));
       const pAccount = $("payMethod")?.value || "";
       const syncBooks = Boolean($("paySendBooks")?.checked);
-      const hasExistingBill = Boolean(String(op.Books_Bill_ID || "").trim());
+      let hasExistingBill = Boolean(String(op.Books_Bill_ID || "").trim());
 
       if (subformChanged || currencyChanged) {
-        showToast("Step 1/2: Updating PO details in Zoho Books...");
+        showToast("Step 1/3: Updating PO details in Zoho Books...");
         await ZOHO.CRM.API.updateRecord({
           Entity: "Bills",
           APIData: baseUpdatePayload,
           Trigger: ["workflow"]
         });
-        await sleepMs(1600);
+        await sleepMs(2600);
       } else {
         await ZOHO.CRM.API.updateRecord({
           Entity: "Bills",
           APIData: baseUpdatePayload,
           Trigger: ["workflow"]
         });
+      }
+
+      if (syncBooks && !hasExistingBill) {
+        if (op.Create_Bill === true) {
+          await ZOHO.CRM.API.updateRecord({
+            Entity: "Bills",
+            APIData: { id: opId, Create_Bill: false }
+          });
+          await sleepMs(400);
+        }
+
+        showToast("Step 2/3: Creating Bill in Zoho Books...");
+        await ZOHO.CRM.API.updateRecord({
+          Entity: "Bills",
+          APIData: { id: opId, Create_Bill: true },
+          Trigger: ["workflow"]
+        });
+
+        const billWaitRec = await waitForOperationField(opId, "Books_Bill_ID", 5, 1600);
+        hasExistingBill = Boolean(String(billWaitRec?.Books_Bill_ID || "").trim());
       }
 
       let slot = 1;
@@ -1690,7 +1809,7 @@ async function submitOperationUpdate() {
       if (syncBooks && op[tickField] === true) {
         await ZOHO.CRM.API.updateRecord({
           Entity: "Bills",
-          APIData: { id: opId, [tickField]: false, Create_Bill: false }
+          APIData: { id: opId, [tickField]: false }
         });
         await sleepMs(400);
       }
@@ -1699,10 +1818,6 @@ async function submitOperationUpdate() {
         id: opId,
         Payment_Status: "Paid"
       };
-
-      if (syncBooks && !hasExistingBill) {
-        paymentPayload.Create_Bill = true;
-      }
 
       if (slot === 1) {
         paymentPayload.st_Payment_Date = pDate;
@@ -1722,7 +1837,7 @@ async function submitOperationUpdate() {
         paymentPayload.rd_Payment_to_Books = syncBooks;
       }
 
-      showToast(syncBooks ? "Step 2/2: Creating Bill & recording payment in Zoho Books..." : "Recording payment in Zoho CRM...");
+      showToast(syncBooks ? "Step 3/3: Recording payment in Zoho Books..." : "Recording payment in Zoho CRM...");
       await Promise.all([
         ZOHO.CRM.API.updateRecord({
           Entity: "Bills",
@@ -1733,7 +1848,7 @@ async function submitOperationUpdate() {
       ]);
 
       if (syncBooks) {
-        await sleepMs(1800);
+        await sleepMs(1600);
       }
     } else {
       showToast("Updating Operation in Zoho CRM...");
@@ -1747,28 +1862,20 @@ async function submitOperationUpdate() {
       ]);
     }
 
-    delete STATE.opFullRecord[opId];
-    if (dealId) {
+    const refreshedOp = await fetchOperationRecordSafe(opId);
+    if (refreshedOp) {
+      if (dealId) upsertOperationInDealState(dealId, refreshedOp);
+      if (Array.isArray(STATE.supplierPayments?.opsRecords)) {
+        const spIdx = STATE.supplierPayments.opsRecords.findIndex((o) => o.id === opId);
+        if (spIdx > -1) STATE.supplierPayments.opsRecords[spIdx] = { ...STATE.supplierPayments.opsRecords[spIdx], ...refreshedOp };
+      }
+    } else if (dealId) {
       delete STATE.opsHydratedByDeal[dealId];
       await fetchOperationsForDeal(dealId);
-      autoMatchChecklistWithOperations(dealId);
     }
 
-    let refreshedOp = STATE.opFullRecord[opId];
-    if (!refreshedOp && !String(opId).startsWith("temp_") && typeof ZOHO?.CRM?.API?.getRecord === "function") {
-      try {
-        const freshRes = await ZOHO.CRM.API.getRecord({ Entity: "Bills", RecordID: opId });
-        if (freshRes?.data?.[0]) {
-          refreshedOp = freshRes.data[0];
-          STATE.opFullRecord[opId] = refreshedOp;
-          if (Array.isArray(STATE.supplierPayments?.opsRecords)) {
-            const spIdx = STATE.supplierPayments.opsRecords.findIndex((o) => o.id === opId);
-            if (spIdx > -1) STATE.supplierPayments.opsRecords[spIdx] = { ...STATE.supplierPayments.opsRecords[spIdx], ...refreshedOp };
-          }
-        }
-      } catch (e) {
-        console.warn("Could not refresh operation after save:", e);
-      }
+    if (dealId) {
+      autoMatchChecklistWithOperations(dealId);
     }
 
     const booksSyncRejected =
